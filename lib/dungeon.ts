@@ -6,8 +6,8 @@
 //
 // 收益规则放在客户端、收益上限放在服务端（见 DungeonController 的 MAX_GOLD_PER_SEC）：
 // 单机养成这么做最划算；真要彻底反作弊就得把模拟搬进服务端（M4 再评估）。
-import { apiJson, postJson } from "@shared/api"
-import { fetchMe } from "@shared/auth"
+import { apiJson, postJson } from "@notelab/shared/api"
+import { fetchMe } from "@notelab/shared/auth"
 
 const LS_KEY = "c_dungeon_save_v1"
 /** 超过这个时长不产出（与服务端 MAX_OFFLINE_SEC 保持一致） */
