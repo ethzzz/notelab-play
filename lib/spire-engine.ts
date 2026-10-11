@@ -1557,3 +1557,7 @@ export function leaveEvent(s: RunState) {
   s.eventResult = null
   s.phase = "map"
 }
+
+// 部署流程探针（2026-10-11 阶段 2）：验证 sync-deploy.sh 的 apps/play 构建分支真的生效。
+// 该分支存在的意义：根目录 `npm run build` 构建不到 apps/play，
+// 只改 play 而不单独构建重启 = 代码更新静默不生效（与 notelab-b 的 collab/ 同坑）。
