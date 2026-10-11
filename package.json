@@ -1,0 +1,27 @@
+{
+  "name": "@notelab/play",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NoteLab C 端游戏台（/play/*）独立 Next 应用。与主应用（notelab-c 根）共享 @notelab/shared，但独立构建、独立进程（:3011）。",
+  "scripts": {
+    "dev": "next dev -p 3011",
+    "build": "next build",
+    "start": "next start -p 3011"
+  },
+  "dependencies": {
+    "@notelab/shared": "*",
+    "lucide-react": "^1.28.0",
+    "next": "16.2.12",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "sonner": "^2.0.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}
