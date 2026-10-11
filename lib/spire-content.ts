@@ -9,7 +9,7 @@
 //
 // 净化口径必须与 B 端 notelab-b/src/lib/spire-content.ts **完全一致**（空值丢弃而非存空串），
 // 否则同一个对象在两端往返后形态不同，会误判"有未保存改动"。
-import { apiJson } from "./api"
+import { apiJson } from "@shared/api"
 
 export type SpireAssetMap = Record<string, string>
 

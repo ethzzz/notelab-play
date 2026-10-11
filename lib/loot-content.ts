@@ -6,7 +6,7 @@
 //
 // ⚠️ DEFAULT_LOOT 必须与 notelab-java 的 LootContentController 里的 BASE_* **逐字段一致**，
 //    否则"未发布时的手感"与"发布一套默认值后的手感"会不同。
-import { apiJson } from "./api"
+import { apiJson } from "@shared/api"
 import {
   DEFAULT_RARITIES, SHAPE_IDS,
   type LootBalance, type LootContainer, type LootContent, type LootItem, type LootMap, type LootTable, type RarityDef,
