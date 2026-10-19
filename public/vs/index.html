@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0f14">
+<title>暗夜幸存者 · VS-H5</title>
+<style>
+/* ========== 全局 ========== */
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  overflow: hidden; background: #07090d; color: #e9edf2;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  user-select: none; -webkit-user-select: none; touch-action: none;
+}
+#game { position: fixed; inset: 0; display: block; touch-action: none; image-rendering: pixelated; }
+.hidden { display: none !important; }
+
+/* ========== HUD ========== */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#hudTop {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; align-items: flex-start; justify-content: space-between;
+  padding: calc(8px + env(safe-area-inset-top)) 10px 0 10px; gap: 8px;
+}
+#hudLeft { width: 42%; max-width: 300px; min-width: 130px; }
+#hudCenter { text-align: center; flex: 0 0 auto; }
+#hudRight { width: 42%; max-width: 300px; min-width: 110px; text-align: right; }
+
+.bar { position: relative; height: 13px; border-radius: 7px; background: rgba(0,0,0,.55);
+  border: 1px solid rgba(255,255,255,.22); overflow: hidden; }
+.bar > i { position: absolute; inset: 0; transform-origin: left center; display: block; }
+.bar > span { position: absolute; inset: 0; font-size: 10px; line-height: 13px; text-align: center;
+  color: #fff; text-shadow: 0 1px 2px #000; font-style: normal; letter-spacing: .5px; }
+#hpFill { background: linear-gradient(180deg,#ff6b6b,#c62828); }
+#hpBar.low { animation: hpPulse .7s ease-in-out infinite; border-color: #ff8a80; }
+@keyframes hpPulse { 0%,100% { box-shadow: 0 0 0 rgba(255,60,60,0); } 50% { box-shadow: 0 0 12px rgba(255,60,60,.9); } }
+#xpBar { height: 9px; margin-top: 4px; border-radius: 5px; }
+#xpFill { background: linear-gradient(180deg,#7ee081,#2e7d32); }
+
+#timer { font-size: 26px; font-weight: 800; letter-spacing: 1px;
+  text-shadow: 0 2px 0 #000, 0 0 12px rgba(0,0,0,.9); font-variant-numeric: tabular-nums; }
+#killBox { font-size: 13px; font-weight: 700; text-shadow: 0 1px 2px #000; }
+#coinBox { font-size: 12px; color: #ffd54f; text-shadow: 0 1px 2px #000; margin-top: 2px; }
+#lvlBadge { display: inline-block; font-size: 10px; font-weight: 800; color: #ffe082;
+  text-shadow: 0 1px 2px #000; margin-bottom: 1px; }
+
+#icons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; max-width: 300px; }
+.ico { position: relative; width: 30px; height: 30px; border-radius: 6px; font-size: 16px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(12,18,28,.78); border: 1px solid rgba(255,255,255,.25); }
+.ico b { position: absolute; right: -3px; bottom: -4px; font-size: 10px; font-weight: 800;
+  background: #1b2534; border: 1px solid rgba(255,255,255,.35); border-radius: 6px;
+  padding: 0 3px; color: #ffe082; line-height: 12px; }
+.ico.evo { border-color: #ffd54f; box-shadow: 0 0 8px rgba(255,213,79,.75); background: rgba(60,40,5,.85); }
+.ico.pass b { color: #b3e5fc; }
+
+#btnPause { position: absolute; top: calc(52px + env(safe-area-inset-top)); right: 10px;
+  width: 34px; height: 34px; border-radius: 9px; pointer-events: auto; cursor: pointer;
+  background: rgba(14,20,30,.8); border: 1px solid rgba(255,255,255,.28);
+  color: #fff; font-size: 15px; display: flex; align-items: center; justify-content: center; }
+#btnPause:active { transform: scale(.92); }
+
+#bossBarWrap { position: absolute; left: 50%; transform: translateX(-50%);
+  top: calc(62px + env(safe-area-inset-top)); width: min(70vw, 460px); text-align: center; }
+#bossName { font-size: 12px; font-weight: 800; color: #ff8a80; text-shadow: 0 1px 2px #000; letter-spacing: 2px; }
+#bossBar { height: 10px; margin-top: 3px; border-radius: 5px; background: rgba(0,0,0,.6);
+  border: 1px solid rgba(255,120,120,.5); overflow: hidden; }
+#bossFill { height: 100%; width: 100%; transform-origin: left center;
+  background: linear-gradient(180deg,#ff8a65,#b71c1c); }
+
+/* ========== 弹窗通用 ========== */
+.screen { position: fixed; inset: 0; z-index: 20; touch-action: pan-y; overscroll-behavior: contain;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center; padding: 20px;
+  background: radial-gradient(ellipse at center, rgba(16,22,34,.86), rgba(3,5,9,.95));
+  backdrop-filter: blur(2px); overflow-y: auto; }
+.title { font-size: clamp(30px, 9vw, 58px); font-weight: 900; margin: 0 0 4px;
+  letter-spacing: 4px; text-align: center;
+  background: linear-gradient(180deg,#fff2b0,#ff9d3c 55%,#c62828);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-shadow: 0 6px 22px rgba(255,140,40,.28); }
+.subtitle { font-size: clamp(11px,3.4vw,14px); color: #9fb0c4; margin: 0 0 22px; letter-spacing: 2px; text-align:center;}
+.btn { display: block; width: min(78vw, 300px); margin: 7px auto; padding: 13px 18px; touch-action: manipulation;
+  font-size: 16px; font-weight: 800; letter-spacing: 2px; color: #fff; text-align: center;
+  border-radius: 12px; border: 1px solid rgba(255,255,255,.22); cursor: pointer;
+  background: linear-gradient(180deg,#3d5a80,#22324a); box-shadow: 0 4px 0 rgba(0,0,0,.45); }
+.btn:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,.45); }
+.btn.primary { background: linear-gradient(180deg,#ffb347,#e0592a); border-color: #ffd9a0; color:#2b1200; }
+.btn.ghost { background: linear-gradient(180deg,#2a3648,#1a222e); }
+.btn.danger { background: linear-gradient(180deg,#8e2b2b,#5a1717); }
+.btn.small { width: auto; display: inline-block; padding: 9px 16px; font-size: 13px; margin: 5px; }
+.coinTag { font-size: 15px; color: #ffd54f; font-weight: 800; margin-bottom: 8px; letter-spacing: 1px; }
+.secLabel { font-size: 10px; color: #9fb0c4; letter-spacing: 4px; margin: 0 0 6px; text-align: center; }
+/* ========== 难度选择三卡（第三轮；阶段3 换像素边框 + 像素图标） ========== */
+#diffWrap { display: flex; gap: 8px; justify-content: center; width: min(92vw, 430px); margin: 0 auto 14px; }
+.diffCard { flex: 1 1 0; min-width: 0; padding: 8px 5px 9px; text-align: center; cursor: pointer;
+  touch-action: manipulation; background: linear-gradient(180deg,#1b2431,#101923);
+  border: 2px solid rgba(255,255,255,.14); box-shadow: 0 3px 0 rgba(0,0,0,.5); }
+.diffCard:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0,0,0,.5); }
+.diffCard .dIcon { font-size: 19px; line-height: 1.15; }
+.diffCard .dName { font-size: 13px; font-weight: 900; letter-spacing: 2px; margin-top: 1px; }
+.diffCard .dDesc { font-size: 9px; color: #9fb0c4; margin-top: 3px; line-height: 1.55; }
+.diffCard.on { background: linear-gradient(180deg,#2a3648,#161f2b); }
+.diffCard.on .dDesc { color: #c8d4e2; }
+.panel { width: min(94vw, 560px); background: rgba(14,20,30,.9);
+  border: 1px solid rgba(255,255,255,.16); border-radius: 16px; padding: 16px; }
+h2.sec { font-size: 18px; margin: 0 0 12px; letter-spacing: 3px; text-align: center; color: #ffe082; }
+
+/* ========== 升级三选一 ========== */
+#cardsWrap { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; width: min(96vw, 780px); }
+.card { flex: 1 1 200px; max-width: 240px; min-width: 160px; cursor: pointer; padding: 16px 12px 14px;
+  touch-action: manipulation;
+  border-radius: 14px; text-align: center; background: linear-gradient(180deg,#1d2939,#111a26);
+  border: 2px solid #4a5f7a; box-shadow: 0 6px 0 rgba(0,0,0,.45); transition: transform .1s; }
+.card:active { transform: translateY(4px); box-shadow: 0 2px 0 rgba(0,0,0,.45); }
+.card.w-weapon { border-color: #7e57c2; }
+.card.w-passive { border-color: #26a69a; }
+.card.w-evo { border-color: #ffd54f; box-shadow: 0 0 20px rgba(255,213,79,.45), 0 6px 0 rgba(0,0,0,.45); }
+.card.w-coin { border-color: #ffb300; }
+.card .cIcon { font-size: 40px; line-height: 1.1; }
+.card .cName { font-size: 17px; font-weight: 900; margin: 8px 0 2px; letter-spacing: 1px; }
+.card .cLv { font-size: 11px; color: #ffd54f; font-weight: 800; margin-bottom: 8px; letter-spacing: 1px; }
+.card .cDesc { font-size: 12px; color: #b9c6d6; line-height: 1.5; min-height: 54px; }
+.card .cTag { display:inline-block; font-size: 10px; padding: 2px 8px; border-radius: 8px; margin-top: 8px;
+  background: rgba(255,255,255,.1); color:#cfd8e3; letter-spacing:1px; }
+
+/* ========== 局外强化 ========== */
+.metaRow { display: flex; align-items: center; gap: 10px; padding: 10px 6px;
+  border-bottom: 1px dashed rgba(255,255,255,.12); }
+.metaRow:last-child { border-bottom: none; }
+.metaRow .mIcon { font-size: 24px; width: 34px; text-align: center; }
+.metaRow .mInfo { flex: 1; }
+.metaRow .mName { font-size: 14px; font-weight: 800; }
+.metaRow .mDesc { font-size: 11px; color: #9fb0c4; margin-top: 2px; }
+.pips { display: inline-flex; gap: 3px; margin-top: 5px; }
+.pip { width: 12px; height: 6px; border-radius: 2px; background: #2b3a4d; border: 1px solid rgba(255,255,255,.18); }
+.pip.on { background: #ffd54f; border-color: #fff3c4; }
+.buyBtn { min-width: 86px; touch-action: manipulation; padding: 8px 6px; border-radius: 9px; font-size: 12px; font-weight: 800;
+  text-align: center; cursor: pointer; color: #2b1200; background: linear-gradient(180deg,#ffd54f,#e0a020);
+  border: 1px solid #fff0b8; }
+.buyBtn:active { transform: scale(.95); }
+.buyBtn.max, .buyBtn.poor { background: linear-gradient(180deg,#3a4a5e,#26333f); color: #8fa2b8; border-color:#4a5f7a; }
+
+/* ========== 结算 ========== */
+.resList { width: min(92vw, 420px); margin: 0 auto 16px; }
+.resRow { display: flex; justify-content: space-between; padding: 9px 6px; font-size: 15px;
+  border-bottom: 1px dashed rgba(255,255,255,.14); }
+.resRow b { color: #ffe082; font-variant-numeric: tabular-nums; }
+.resTitle { font-size: clamp(26px,8vw,44px); font-weight: 900; margin: 0 0 6px; text-align: center; letter-spacing: 3px; }
+.resTitle.win { color: #ffd54f; text-shadow: 0 0 26px rgba(255,213,79,.5); }
+.resTitle.lose { color: #ff6b6b; text-shadow: 0 0 26px rgba(255,80,80,.35); }
+
+/* ========== 宝箱 ========== */
+#chestBox { text-align: center; }
+#chestIcon { font-size: 88px; animation: chestPop .5s ease-out; filter: drop-shadow(0 0 22px rgba(255,213,79,.8)); }
+@keyframes chestPop { 0% { transform: scale(.2) rotate(-25deg); opacity: 0; } 70% { transform: scale(1.18); } 100% { transform: scale(1); opacity: 1; } }
+#chestTitle { font-size: 22px; font-weight: 900; color: #ffd54f; letter-spacing: 2px; margin: 6px 0 2px; }
+#chestDesc { font-size: 13px; color: #b9c6d6; line-height: 1.6; max-width: 78vw; margin: 0 auto 14px; }
+
+.tip { font-size: 11px; color: #7f8ea1; text-align: center; margin-top: 16px; line-height: 1.7; letter-spacing: .5px;}
+@media (max-height: 520px) {
+  #timer { font-size: 20px; }
+  .card .cDesc { min-height: 34px; }
+  .title { margin-bottom: 2px; }
+}
+@media (max-width: 560px) {
+  #cardsWrap { flex-direction: column; align-items: center; gap: 8px; }
+  .card { flex: 0 0 auto; width: min(88vw, 340px); max-width: none; padding: 10px; display:flex; align-items:center; gap:10px; text-align:left; }
+  .card .cIcon { font-size: 30px; }
+  .card .cDesc { min-height: 0; font-size: 11px; }
+  .card .cBody { flex: 1; }
+  .card .cTag { margin-top: 4px; }
+}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- ============ HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="hudTop">
+    <div id="hudLeft">
+      <div id="lvlBadge">Lv.1</div>
+      <div class="bar" id="hpBar"><i id="hpFill"></i><span id="hpText">100/100</span></div>
+      <div class="bar" id="xpBar"><i id="xpFill"></i></div>
+      <div id="icons"></div>
+    </div>
+    <div id="hudCenter"><div id="timer">00:00</div></div>
+    <div id="hudRight">
+      <div id="killBox">☠ 0</div>
+      <div id="coinBox">🪙 0</div>
+    </div>
+  </div>
+  <div id="btnPause">❚❚</div>
+  <div id="bossBarWrap" class="hidden">
+    <div id="bossName">BOSS</div>
+    <div id="bossBar"><div id="bossFill"></div></div>
+  </div>
+</div>
+
+<!-- ============ 开始界面 ============ -->
+<div id="scrMenu" class="screen">
+  <div id="menuWord"></div>
+  <h1 class="title">暗夜幸存者</h1>
+  <p class="subtitle">VAMPIRE SURVIVORS LIKE · 10 分钟弹幕肉鸽</p>
+  <div class="coinTag">🪙 金币 <span id="menuCoins">0</span></div>
+  <div class="secLabel">选 择 难 度</div>
+  <div id="diffWrap"></div>
+  <div class="btn primary" id="btnStart">开 始 游 戏</div>
+  <div class="btn ghost" id="btnSound">🔊 音效：开</div>
+  <div class="btn ghost" id="btnMeta">局 外 强 化</div>
+  <div class="btn ghost" id="btnHelp">操 作 说 明</div>
+  <div id="fileTip" class="panel hidden" style="margin-top:14px;border-color:#ffb74d;background:rgba(60,35,5,.92)">
+    <div style="font-size:13px;line-height:1.8;color:#ffe0b2">
+      ⚠ 检测到以 <b>file://</b> 方式打开。<br>
+      浏览器安全策略禁止本地 ES Module 加载，请改用任意静态服务器：
+      <pre style="margin:8px 0 0;padding:8px;background:rgba(0,0,0,.45);border-radius:8px;font-size:11px;color:#fff8e1;overflow-x:auto">python3 -m http.server 8899 --directory /root/vs-h5
+# 然后访问 http://127.0.0.1:8899/</pre>
+    </div>
+  </div>
+  <p class="tip" id="menuBest"></p>
+</div>
+
+<!-- ============ 操作说明 ============ -->
+<div id="scrHelp" class="screen hidden">
+  <div class="panel">
+    <h2 class="sec">操作说明</h2>
+    <p style="font-size:13px;line-height:2;color:#c8d4e2;margin:0">
+      🖥 桌面：<b>WASD</b> / <b>方向键</b> 移动，<b>ESC</b> 或 <b>P</b> 暂停<br>
+      📱 手机：手指按住屏幕任意位置拖动即为<b>虚拟摇杆</b><br>
+      ⚔ 所有武器<b>全自动攻击</b>，你只需要走位<br>
+      💎 击杀敌人掉落经验宝石，升级时三选一强化<br>
+      🎁 精英与 BOSS 掉落宝箱，满级武器 + 满级被动可<b>进化为超武</b><br>
+      🧲 地面拾取物：<b>磁球</b>全屏吸取宝石 10 秒、<b>炸弹</b>全屏 40 伤害并震屏<br>
+      ☠ 3 分钟后新威胁：<b>吐毒者</b>保持距离吐毒弹（落地留毒圈）、<b>冲锋者</b>闪白预警后直线冲锋（看线侧移）、
+      <b>分裂虫</b>死亡分裂成两只半血小虫<br>
+      🔥 开始页可选<b>普通 / 困难 / 地狱</b>三档难度：敌人更强更密，金币回报更高（自动记忆上次选择）<br>
+      🏆 存活 10 分钟即为胜利
+    </p>
+  </div>
+  <div class="btn ghost" id="btnHelpBack">返 回</div>
+</div>
+
+<!-- ============ 局外强化 ============ -->
+<div id="scrMeta" class="screen hidden">
+  <div class="panel">
+    <h2 class="sec">局 外 强 化</h2>
+    <div class="coinTag" style="text-align:center;margin-bottom:8px">🪙 <span id="metaCoins">0</span></div>
+    <div id="metaList"></div>
+  </div>
+  <div class="btn ghost" id="btnMetaBack">返 回</div>
+  <p class="tip">金币在每局结算时写入存档，强化永久生效</p>
+</div>
+
+<!-- ============ 升级三选一 ============ -->
+<div id="scrLevel" class="screen hidden">
+  <h2 class="sec" style="font-size:22px">LEVEL UP！选择一项强化</h2>
+  <div id="cardsWrap"></div>
+</div>
+
+<!-- ============ 宝箱 ============ -->
+<div id="scrChest" class="screen hidden">
+  <div id="chestBox">
+    <div id="chestIcon">🎁</div>
+    <div id="chestTitle">获得宝箱</div>
+    <div id="chestDesc"></div>
+    <div class="btn primary" id="btnChestOk">好 的</div>
+  </div>
+</div>
+
+<!-- ============ 暂停 ============ -->
+<div id="scrPause" class="screen hidden">
+  <h2 class="sec" style="font-size:26px">已 暂 停</h2>
+  <div class="panel" style="width:min(88vw,380px);margin-bottom:14px">
+    <div id="pauseStats" style="font-size:13px;line-height:2;color:#c8d4e2"></div>
+  </div>
+  <div class="btn primary" id="btnResume">继 续 游 戏</div>
+  <div class="btn danger" id="btnQuit">放 弃 本 局</div>
+</div>
+
+<!-- ============ 结算 ============ -->
+<div id="scrResult" class="screen hidden">
+  <h1 class="resTitle" id="resTitle">胜 利</h1>
+  <p class="subtitle" id="resSub"></p>
+  <div class="resList" id="resList"></div>
+  <div class="btn primary" id="btnAgain">再 来 一 局</div>
+  <div class="btn ghost" id="btnHome">回 到 主 菜单</div>
+</div>
+
+<script>
+  // file:// 直开时 ES Module 会被浏览器 CORS 策略拦截，这里给出明确指引（用静态服务器则永不显示）
+  if (location.protocol === 'file:') {
+    document.addEventListener('DOMContentLoaded', function () {
+      var el = document.getElementById('fileTip');
+      if (el) el.classList.remove('hidden');
+    });
+  }
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
