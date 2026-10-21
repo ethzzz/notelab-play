@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { apiJson } from "@notelab/shared/api"
+import { apiJson, PermissionError } from "@notelab/shared/api"
 import { useRequireAuth } from "@notelab/shared/auth"
 import Modal from "@notelab/shared/ui/modal"
 import ScenarioPreview from "@play/components/ScenarioPreview"
@@ -18,10 +18,19 @@ export default function TrpgListPage() {
   const [loaded, setLoaded] = useState(false)
   const [preview, setPreview] = useState<{ row: ScenarioRow; scenario: ScenarioData } | null>(null)
   const [previewBusy, setPreviewBusy] = useState<number | null>(null)
+  /**
+   * 403 的说明文案。
+   *
+   * 原来两个请求都是 `.catch(() => {})` —— 用户被 C 端权限拦下时只能看到**空列表**，
+   * 既不知道是没权限、也不知道该找谁，看起来就像「这个功能坏了」。
+   * 现在把 403 单独拎出来（`PermissionError` 与未登录的 401 不同：跳登录页没有意义）。
+   */
+  const [denied, setDenied] = useState<string | null>(null)
 
   const load = useCallback(() => {
-    apiJson("/api/c/trpg/scenarios").then((j) => setScenarios(j.scenarios || [])).catch(() => {})
-    apiJson("/api/c/trpg/plays").then((j) => setPlays(j.plays || [])).catch(() => {})
+    const onFail = (e: unknown) => { if (e instanceof PermissionError) setDenied(e.message) }
+    apiJson("/api/c/trpg/scenarios").then((j) => setScenarios(j.scenarios || [])).catch(onFail)
+    apiJson("/api/c/trpg/plays").then((j) => setPlays(j.plays || [])).catch(onFail)
     setLoaded(true)
   }, [])
   useEffect(() => { if (state === "ok") load() }, [state, load])
@@ -41,6 +50,19 @@ export default function TrpgListPage() {
     return (
       <div className="flex min-h-full items-center justify-center">
         <span className="inline-block h-8 w-8 border-[3px] border-indigo-500 border-t-transparent rounded-full animate-spin" />
+      </div>
+    )
+  }
+
+  // 已登录但没有该功能的权限：说清楚「是什么」「为什么」，而不是给一个空列表
+  if (denied) {
+    return (
+      <div className="mx-auto flex max-w-md flex-col items-center py-20 text-center">
+        <div className="mb-4 text-4xl">🔒</div>
+        <h1 className="mb-2 text-xl font-black text-zinc-800">这个功能需要更高的权限</h1>
+        <p className="mb-1 text-sm text-zinc-500">当前账号所在的用户组没有开放文字冒险。</p>
+        <p className="mb-6 text-xs text-zinc-400">如需开通，请联系管理员。</p>
+        <Link href="/games" className="btn-primary px-5 py-2 text-sm">回到游戏中心</Link>
       </div>
     )
   }
