@@ -95,13 +95,40 @@ export function createBattleState(
   const lifesteal = relics.has("blood_fang") ? 0.2 : 0
 
   const units: BattleUnit[] = []
+  const fx: BattleFx[] = []
+  let nextFxId = 1
 
   for (const u of allyBoard) {
     const spec = UNIT_SPECS[u.role]
     const mult = starMultiplier(u.star)
     const maxHp = Math.round(spec.hp * mult.hp)
-    // 刺客开局直接跃迁至敌方后排同列（或最近空位）
-    const startY = spec.leap ? 0.65 : u.r + 0.5
+    // 刺客开局直接跃迁至敌方后排同列，并留下紫色瞬闪残影特效
+    const origY = u.r + 0.5
+    const startY = spec.leap ? 0.65 : origY
+    if (spec.leap) {
+      fx.push({
+        id: nextFxId++,
+        kind: "beam",
+        x1: u.c + 0.5,
+        y1: origY,
+        x2: u.c + 0.5,
+        y2: startY,
+        color: "#e879f9",
+        life: 0.45,
+        maxLife: 0.45,
+      })
+      fx.push({
+        id: nextFxId++,
+        kind: "ring",
+        x1: u.c + 0.5,
+        y1: startY,
+        x2: 0.9,
+        y2: 0,
+        color: "#c084fc",
+        life: 0.4,
+        maxLife: 0.4,
+      })
+    }
     units.push({
       id: u.uid,
       team: "ally",
@@ -161,14 +188,14 @@ export function createBattleState(
 
   return {
     units,
-    fx: [],
+    fx,
     traits,
     relics,
     healTimer: 0,
     elapsed: 0,
     finished: false,
     won: false,
-    nextFxId: 1,
+    nextFxId,
     allyDmgReduce,
     skillMul,
     lifesteal,

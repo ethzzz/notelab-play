@@ -331,8 +331,8 @@ export interface EnemyPlacement {
 /** 生成第 1..10 关的敌方阵型（3/6/9/10 为精英或终极首领战） */
 export function buildStageEnemies(stage: number): EnemyPlacement[] {
   const list: EnemyPlacement[] = []
-  const hpS = Math.pow(1.16, stage - 1)
-  const atkS = Math.pow(1.12, stage - 1)
+  const hpS = Math.pow(1.16, stage - 1) * (stage > TOTAL_STAGES ? Math.pow(1.08, stage - TOTAL_STAGES) : 1)
+  const atkS = Math.pow(1.12, stage - 1) * (stage > TOTAL_STAGES ? Math.pow(1.06, stage - TOTAL_STAGES) : 1)
   const star: 1 | 2 | 3 = stage >= 8 ? 3 : stage >= 4 ? 2 : 1
 
   if (stage === 1) {
@@ -363,6 +363,14 @@ export function buildStageEnemies(stage: number): EnemyPlacement[] {
     list.push({ kind: "hex", c: 0, r: 0, hpScale: hpS * 0.9, atkScale: atkS * 0.95, star: 3 })
     list.push({ kind: "hex", c: 3, r: 0, hpScale: hpS * 0.9, atkScale: atkS * 0.95, star: 3 })
     list.push({ kind: "hex", c: 5, r: 0, hpScale: hpS * 0.9, atkScale: atkS * 0.95, star: 3 })
+  } else if (stage > TOTAL_STAGES && stage % 5 === 0) {
+    // 无尽每 5 关：双领主压境
+    list.push({ kind: "boss", c: 1, r: 1, hpScale: hpS * 0.62, atkScale: atkS * 0.72, star: 3 })
+    list.push({ kind: "boss", c: 4, r: 1, hpScale: hpS * 0.62, atkScale: atkS * 0.72, star: 3 })
+    list.push({ kind: "brute", c: 2, r: 1, hpScale: hpS * 0.85, atkScale: atkS * 0.85, star: 3 })
+    list.push({ kind: "hex", c: 0, r: 0, hpScale: hpS * 0.88, atkScale: atkS * 0.9, star: 3 })
+    list.push({ kind: "hex", c: 3, r: 0, hpScale: hpS * 0.88, atkScale: atkS * 0.9, star: 3 })
+    list.push({ kind: "hex", c: 5, r: 0, hpScale: hpS * 0.88, atkScale: atkS * 0.9, star: 3 })
   } else {
     const frontCols = [1, 2, 3, 4, 0, 5]
     const backCols = [2, 3, 1, 4, 0, 5]
@@ -393,11 +401,11 @@ export function buildStageEnemies(stage: number): EnemyPlacement[] {
 }
 
 export function isEliteStage(stage: number): boolean {
-  return stage === 3 || stage === 6
+  return stage === 3 || stage === 6 || (stage > TOTAL_STAGES && stage % 3 === 0)
 }
 
 export function isBossStage(stage: number): boolean {
-  return stage === 6 || stage === TOTAL_STAGES
+  return stage === 6 || stage === TOTAL_STAGES || (stage > TOTAL_STAGES && stage % 5 === 0)
 }
 
 /** 计算当前上阵棋子的羁绊激活等级 */

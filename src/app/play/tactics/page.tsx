@@ -7,11 +7,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpCircle,
+  BookOpen,
   Coins,
   Crown,
   FastForward,
   Flame,
   Heart,
+  Infinity as InfinityIcon,
+  Lock,
   Play,
   RefreshCw,
   RotateCcw,
@@ -20,6 +23,7 @@ import {
   Swords,
   Trash2,
   Trophy,
+  Unlock,
   Volume2,
   VolumeX,
   X,
@@ -46,11 +50,13 @@ import {
   TOTAL_STAGES,
   TRAIT_ORDER,
   TRAITS,
+  UNIT_ORDER,
   UNIT_SPECS,
   type EnemyPlacement,
   type GamePhase,
   type OwnedUnit,
   type RelicDef,
+  type TraitKey,
   type UnitRole,
 } from "@play/lib/tactics-types"
 import {
@@ -90,10 +96,25 @@ const COST_BADGE: Record<number, string> = {
   3: "border-purple-400/70 text-purple-200 bg-purple-900/60",
 }
 
-/** 渲染星级标识 */
+/** 渲染深底描边星级小药丸（清晰压住徽章边缘，2/3 星视觉区分鲜明） */
 function Stars({ star }: { star: 1 | 2 | 3 }) {
-  const color = star === 3 ? "text-amber-300" : star === 2 ? "text-sky-300" : "text-slate-300"
-  return <span className={`font-mono text-[10px] leading-none tracking-tight ${color}`}>{"★".repeat(star)}</span>
+  const cls =
+    star === 3
+      ? "border-amber-300/80 bg-amber-950/90 text-amber-300 shadow-[0_0_8px_rgba(251,191,36,0.55)]"
+      : star === 2
+        ? "border-sky-300/75 bg-sky-950/90 text-sky-300 shadow-[0_0_6px_rgba(56,189,248,0.45)]"
+        : "border-slate-500/70 bg-slate-950/90 text-slate-200"
+  return (
+    <span className={`inline-block rounded-full border px-1 py-[1px] font-mono text-[9px] font-bold leading-none tracking-tight ${cls}`}>
+      {"★".repeat(star)}
+    </span>
+  )
+}
+
+function starRingClass(star: 1 | 2 | 3): string {
+  if (star === 3) return "ring-2 ring-amber-300/75 shadow-[0_0_12px_rgba(251,191,36,0.4)]"
+  if (star === 2) return "ring-1 ring-sky-300/65 shadow-[0_0_8px_rgba(56,189,248,0.3)]"
+  return ""
 }
 
 export default function TacticsPage() {
@@ -115,6 +136,11 @@ export default function TacticsPage() {
   const [relicChoices, setRelicChoices] = useState<RelicDef[]>([])
   const [selectedUid, setSelectedUid] = useState<string | null>(null)
   const [roundBanner, setRoundBanner] = useState<{ won: boolean; text: string } | null>(null)
+  const [shopLocked, setShopLocked] = useState(false)
+  const [endless, setEndless] = useState(false)
+  const [codexTrait, setCodexTrait] = useState<TraitKey | null>(null)
+  const [dragUid, setDragUid] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
 
   // 战斗态视图快照（RAF 高频刷新独立 state）
   const battleRef = useRef<BattleState | null>(null)
@@ -233,10 +259,29 @@ export default function TacticsPage() {
     setSelectedUid(null)
     setRoundBanner(null)
     setFinishInfo(null)
+    setShopLocked(false)
+    setEndless(false)
+    setCodexTrait(null)
+    setDragUid(null)
+    setDragOver(null)
     battleRef.current = null
     setBattleView(null)
     setPhase("prep")
     track("game_start", { game_code: GAME_CODE })
+  }
+
+  /** 通关第 10 关后继续进入无尽星渊模式（保留阵容、星级与全部遗物） */
+  const enterEndless = () => {
+    const nextStage = TOTAL_STAGES + 1
+    setEndless(true)
+    setFinishInfo(null)
+    setStage(nextStage)
+    setEnemies(buildStageEnemies(nextStage))
+    if (!shopLocked) setShop(rollShop(level))
+    setGold((g) => g + 12)
+    setHp((h) => Math.max(1, h))
+    setPhase("prep")
+    toast.success("已进入无尽星渊！赏金 +12 金，挑战更强敌潮")
   }
 
   /** 寻找空备战席 */
@@ -296,13 +341,63 @@ export default function TacticsPage() {
     }
   }
 
-  /** 刷新商店 */
+  /** 刷新商店（主动刷新时自动解除锁店） */
   const doRoll = () => {
     if (phase !== "prep") return
     if (gold < rollCost) { toast.error("金币不足"); return }
     setGold((g) => g - rollCost)
     setShop(rollShop(level))
+    setShopLocked(false)
     sfxRoll()
+  }
+
+  /** 通用移动/换位（供点击与拖拽复用，单一来源） */
+  const moveUnitTo = (uid: string, dest: { loc: "board"; c: number; r: number } | { loc: "bench"; slot: number }) => {
+    const src = units.find((u) => u.uid === uid)
+    if (!src) return
+    const occupant =
+      dest.loc === "board"
+        ? units.find((u) => u.loc === "board" && u.c === dest.c && u.r === dest.r) ?? null
+        : units.find((u) => u.loc === "bench" && u.slot === dest.slot) ?? null
+
+    if (occupant && occupant.uid === src.uid) {
+      setSelectedUid(null)
+      return
+    }
+
+    if (occupant) {
+      setUnits((prev) =>
+        prev.map((u) => {
+          if (u.uid === src.uid) {
+            return { ...u, loc: occupant.loc, c: occupant.c, r: occupant.r, slot: occupant.slot }
+          }
+          if (u.uid === occupant.uid) {
+            return { ...u, loc: src.loc, c: src.c, r: src.r, slot: src.slot }
+          }
+          return u
+        }),
+      )
+      setSelectedUid(null)
+      sfxPlace()
+      return
+    }
+
+    if (dest.loc === "board" && src.loc === "bench" && boardUnits.length >= deployCap) {
+      toast.error(`当前上阵已满（${deployCap}/${deployCap}），请先升级或替换场上棋子`)
+      return
+    }
+
+    setUnits((prev) =>
+      prev.map((u) =>
+        u.uid === src.uid
+          ? dest.loc === "board"
+            ? { ...u, loc: "board", c: dest.c, r: dest.r, slot: -1 }
+            : { ...u, loc: "bench", c: -1, r: -1, slot: dest.slot }
+          : u,
+      ),
+    )
+    setSelectedUid(null)
+    sfxPlace()
   }
 
   /** 升级人口上限 */
@@ -329,82 +424,22 @@ export default function TacticsPage() {
   const handleBoardCellClick = (c: number, r: number) => {
     if (phase !== "prep" || r < 2) return
     const occupant = units.find((u) => u.loc === "board" && u.c === c && u.r === r) ?? null
-
     if (!selectedUnit) {
       if (occupant) setSelectedUid(occupant.uid)
       return
     }
-    if (occupant && occupant.uid === selectedUnit.uid) {
-      setSelectedUid(null)
-      return
-    }
-
-    if (occupant) {
-      // 互换位置
-      setUnits((prev) =>
-        prev.map((u) => {
-          if (u.uid === selectedUnit.uid) {
-            return { ...u, loc: occupant.loc, c: occupant.c, r: occupant.r, slot: occupant.slot }
-          }
-          if (u.uid === occupant.uid) {
-            return { ...u, loc: selectedUnit.loc, c: selectedUnit.c, r: selectedUnit.r, slot: selectedUnit.slot }
-          }
-          return u
-        }),
-      )
-      setSelectedUid(null)
-      sfxPlace()
-      return
-    }
-
-    // 移至空棋盘格
-    if (selectedUnit.loc === "bench" && boardUnits.length >= deployCap) {
-      toast.error(`当前上阵已满（${deployCap}/${deployCap}），请先升级或替换场上棋子`)
-      return
-    }
-    setUnits((prev) =>
-      prev.map((u) => (u.uid === selectedUnit.uid ? { ...u, loc: "board", c, r, slot: -1 } : u)),
-    )
-    setSelectedUid(null)
-    sfxPlace()
+    moveUnitTo(selectedUnit.uid, { loc: "board", c, r })
   }
 
   /** 备战席点击（下阵 / 换位 / 选中） */
   const handleBenchClick = (slot: number) => {
     if (phase !== "prep") return
     const occupant = units.find((u) => u.loc === "bench" && u.slot === slot) ?? null
-
     if (!selectedUnit) {
       if (occupant) setSelectedUid(occupant.uid)
       return
     }
-    if (occupant && occupant.uid === selectedUnit.uid) {
-      setSelectedUid(null)
-      return
-    }
-
-    if (occupant) {
-      setUnits((prev) =>
-        prev.map((u) => {
-          if (u.uid === selectedUnit.uid) {
-            return { ...u, loc: occupant.loc, c: occupant.c, r: occupant.r, slot: occupant.slot }
-          }
-          if (u.uid === occupant.uid) {
-            return { ...u, loc: selectedUnit.loc, c: selectedUnit.c, r: selectedUnit.r, slot: selectedUnit.slot }
-          }
-          return u
-        }),
-      )
-      setSelectedUid(null)
-      sfxPlace()
-      return
-    }
-
-    setUnits((prev) =>
-      prev.map((u) => (u.uid === selectedUnit.uid ? { ...u, loc: "bench", c: -1, r: -1, slot } : u)),
-    )
-    setSelectedUid(null)
-    sfxPlace()
+    moveUnitTo(selectedUnit.uid, { loc: "bench", slot })
   }
 
   /** 开启本关自动战斗 */
@@ -466,7 +501,7 @@ export default function TacticsPage() {
           battleRef.current = null
           setBattleView(null)
 
-          if (won && stage >= TOTAL_STAGES) {
+          if (won && stage >= TOTAL_STAGES && !endless) {
             setPhase("victory")
             persistEnd(true, TOTAL_STAGES, nextScore, merges)
             return
@@ -475,24 +510,24 @@ export default function TacticsPage() {
           setHp(nextHp)
           if (nextHp <= 0) {
             setPhase("defeat")
-            persistEnd(false, stage, nextScore, merges)
+            persistEnd(endless, Math.max(stage, endless ? TOTAL_STAGES : 0), nextScore, merges)
             return
           }
 
           setGold((g) => g + roundGold)
-          // 击败精英关（第 3 / 6 关）进入遗物三选一
+          // 未锁店时回合结束自动刷新商店
+          if (!shopLocked) setShop(rollShop(level))
+          // 击败精英关（第 3 / 6 关及无尽每 3 关）进入遗物三选一
           if (won && isEliteStage(stage)) {
             setRelicChoices(pickThreeRelics(relics))
             setStage(nextStage)
             setEnemies(buildStageEnemies(nextStage))
-            setShop(rollShop(level))
             setPhase("relic")
             return
           }
 
           setStage(nextStage)
           setEnemies(buildStageEnemies(nextStage))
-          setShop(rollShop(level))
           setPhase("prep")
         }, 1250)
         return
@@ -503,7 +538,7 @@ export default function TacticsPage() {
 
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [phase, speed, stage, gold, relics, streak, score, hp, level, merges, persistEnd])
+  }, [phase, speed, stage, gold, relics, streak, score, hp, level, merges, endless, shopLocked, persistEnd])
 
   /** 选择遗物 */
   const pickRelic = (r: RelicDef) => {
@@ -542,7 +577,7 @@ export default function TacticsPage() {
                     : "border-slate-700 bg-slate-900 text-sky-300"
               }`}
             >
-              第 {stage}/{TOTAL_STAGES} 关
+              {endless ? `无尽 · 第 ${stage} 关` : `第 ${stage}/${TOTAL_STAGES} 关`}
               {isBossStage(stage) ? " · 首领" : isEliteStage(stage) ? " · 精英" : ""}
             </span>
             <span className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono font-semibold text-rose-300">
@@ -603,7 +638,7 @@ export default function TacticsPage() {
 
       {/* 主游戏区域 */}
       <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 羁绊与已获遗物紧凑条 */}
+        {/* 羁绊与已获遗物紧凑条（点击任意羁绊可打开羁绊/棋子图鉴速查） */}
         <div className="shrink-0 border-b border-slate-800/70 bg-slate-950/60 px-2.5 py-1.5 md:px-4">
           <div className="mx-auto flex max-w-5xl items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {TRAIT_ORDER.map((key) => {
@@ -611,10 +646,12 @@ export default function TacticsPage() {
               const info = traitMap[key]
               const active = info.tier > 0
               return (
-                <div
+                <button
+                  type="button"
                   key={key}
-                  title={`${t.name}（${t.thresholds[0]}：${t.bonusDesc[0]}；${t.thresholds[1]}：${t.bonusDesc[1]}）`}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition"
+                  onClick={() => setCodexTrait(key)}
+                  title={`${t.name}（点击查看图鉴）：${t.thresholds[0]} ${t.bonusDesc[0]}；${t.thresholds[1]} ${t.bonusDesc[1]}`}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition hover:brightness-125"
                   style={{
                     borderColor: active ? `${t.color}99` : "rgba(51,65,85,0.7)",
                     background: active ? `${t.color}22` : "rgba(15,23,42,0.7)",
@@ -625,9 +662,18 @@ export default function TacticsPage() {
                   <span className="font-mono text-[10.5px]">
                     {info.count}/{info.tier === 2 ? t.thresholds[1] : t.thresholds[info.tier]}
                   </span>
-                </div>
+                </button>
               )
             })}
+            <button
+              type="button"
+              onClick={() => setCodexTrait("iron")}
+              title="查看全部羁绊与棋子图鉴"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-300 transition hover:border-sky-400/60 hover:text-sky-200"
+            >
+              <BookOpen size={11} />
+              图鉴
+            </button>
             {relics.map((id) => {
               const r = relicById(id)
               if (!r) return null
@@ -657,23 +703,50 @@ export default function TacticsPage() {
                 const ally = !inCombat ? units.find((u) => u.loc === "board" && u.c === c && u.r === r) : null
                 const foe = !inCombat ? enemies.find((e) => e.c === c && e.r === r) : null
                 const isSel = ally && ally.uid === selectedUid
-                const canPlaceHint = inPrep && isAllySide && selectedUnit && !ally
+                const cellKey = `b:${c},${r}`
+                const isDragTarget = dragUid !== null && dragOver === cellKey
+                const canPlaceHint = inPrep && isAllySide && (selectedUnit || dragUid) && !ally
 
                 return (
                   <button
                     key={idx}
                     type="button"
                     disabled={!inPrep || !isAllySide}
+                    draggable={inPrep && !!ally}
+                    onDragStart={(e) => {
+                      if (!ally || !inPrep) return
+                      setDragUid(ally.uid)
+                      e.dataTransfer.setData("text/plain", ally.uid)
+                      e.dataTransfer.effectAllowed = "move"
+                    }}
+                    onDragEnd={() => { setDragUid(null); setDragOver(null) }}
+                    onDragOver={(e) => {
+                      if (!inPrep || !isAllySide) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = "move"
+                      if (dragOver !== cellKey) setDragOver(cellKey)
+                    }}
+                    onDragLeave={() => { if (dragOver === cellKey) setDragOver(null) }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (!inPrep || !isAllySide) return
+                      const uid = dragUid || e.dataTransfer.getData("text/plain")
+                      setDragUid(null)
+                      setDragOver(null)
+                      if (uid) moveUnitTo(uid, { loc: "board", c, r })
+                    }}
                     onClick={() => handleBoardCellClick(c, r)}
-                    className={`relative flex items-center justify-center overflow-hidden rounded-lg border transition sm:rounded-xl ${
+                    className={`relative flex items-center justify-center rounded-lg border transition sm:rounded-xl ${
                       isAllySide
-                        ? isSel
-                          ? "border-amber-300 bg-amber-500/22 ring-2 ring-amber-300/60"
-                          : canPlaceHint
-                            ? "border-emerald-400/70 bg-emerald-500/15"
-                            : "border-sky-500/25 bg-slate-900/65 hover:border-sky-400/60"
+                        ? isDragTarget
+                          ? "border-amber-300 bg-amber-400/25 ring-2 ring-amber-300/70"
+                          : isSel
+                            ? "border-amber-300 bg-amber-500/22 ring-2 ring-amber-300/60"
+                            : canPlaceHint
+                              ? "border-emerald-400/70 bg-emerald-500/15"
+                              : "border-sky-500/25 bg-slate-900/65 hover:border-sky-400/60"
                         : "cursor-default border-rose-500/18 bg-rose-950/20"
-                    }`}
+                    } ${ally ? starRingClass(ally.star) : ""}`}
                   >
                     {/* 备战阶段：显示敌军预览与我方布阵棋子 */}
                     {ally && (
@@ -681,9 +754,10 @@ export default function TacticsPage() {
                         <img
                           src={UNIT_SPECS[ally.role].sprite}
                           alt={UNIT_SPECS[ally.role].name}
-                          className="h-[78%] w-[78%] object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.65)]"
+                          draggable={false}
+                          className="h-[80%] w-[80%] object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.65)]"
                         />
-                        <div className="absolute top-0.5 inset-x-0 text-center">
+                        <div className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2">
                           <Stars star={ally.star} />
                         </div>
                       </div>
@@ -693,9 +767,12 @@ export default function TacticsPage() {
                         <img
                           src={FOE_SPECS[foe.kind].sprite}
                           alt={FOE_SPECS[foe.kind].name}
-                          className="h-[78%] w-[78%] object-contain opacity-92 drop-shadow-[0_4px_6px_rgba(0,0,0,0.65)]"
+                          draggable={false}
+                          className={`h-[80%] w-[80%] object-contain opacity-95 drop-shadow-[0_4px_6px_rgba(0,0,0,0.65)] ${
+                            foe.kind === "boss" ? "scale-110" : ""
+                          }`}
                         />
-                        <div className="absolute top-0.5 inset-x-0 text-center">
+                        <div className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2">
                           <Stars star={foe.star} />
                         </div>
                       </div>
@@ -763,32 +840,46 @@ export default function TacticsPage() {
                         height: `${100 / BOARD_ROWS}%`,
                       }}
                     >
-                      {/* 血条 / 护盾条 / 蓝条 */}
-                      <div className="mb-0.5 flex w-[82%] flex-col gap-[1px]">
-                        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-950/90 ring-1 ring-black/60">
-                          <div
-                            className={`h-full transition-all duration-100 ${u.team === "ally" ? "bg-emerald-400" : "bg-rose-400"}`}
-                            style={{ width: `${hpPct}%` }}
-                          />
-                          {shieldPct > 0 && (
+                      {/* 星标 + 血条 / 护盾条 / 蓝条 */}
+                      <div className="mb-0.5 flex w-[92%] items-center gap-0.5">
+                        <span
+                          className={`shrink-0 font-mono text-[8px] font-black leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,1)] ${
+                            u.star === 3 ? "text-amber-300" : u.star === 2 ? "text-sky-300" : "text-slate-300"
+                          }`}
+                        >
+                          {u.star}★
+                        </span>
+                        <div className="flex flex-1 flex-col gap-[1px]">
+                          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-slate-950/90 ring-1 ring-black/60">
                             <div
-                              className="absolute inset-y-0 left-0 bg-sky-200/80"
-                              style={{ width: `${Math.min(100, shieldPct)}%` }}
+                              className={`h-full transition-all duration-100 ${u.team === "ally" ? "bg-emerald-400" : "bg-rose-400"}`}
+                              style={{ width: `${hpPct}%` }}
                             />
+                            {shieldPct > 0 && (
+                              <div
+                                className="absolute inset-y-0 left-0 bg-sky-200/80"
+                                style={{ width: `${Math.min(100, shieldPct)}%` }}
+                              />
+                            )}
+                          </div>
+                          {u.team === "ally" && (
+                            <div className="h-[3px] w-full overflow-hidden rounded-full bg-slate-950/80">
+                              <div className="h-full bg-sky-400" style={{ width: `${manaPct}%` }} />
+                            </div>
                           )}
                         </div>
-                        {u.team === "ally" && (
-                          <div className="h-[3px] w-full overflow-hidden rounded-full bg-slate-950/80">
-                            <div className="h-full bg-sky-400" style={{ width: `${manaPct}%` }} />
-                          </div>
-                        )}
                       </div>
                       {/* 单位精灵 */}
-                      <div className={`relative flex-1 w-full flex items-center justify-center ${u.hitFlash > 0.3 ? "brightness-150" : ""} ${u.castFlash > 0.2 ? "scale-110" : ""} ${u.stunTimer > 0 ? "opacity-75" : ""}`}>
+                      <div
+                        className={`relative flex w-full flex-1 items-center justify-center ${u.hitFlash > 0.3 ? "brightness-150" : ""} ${u.castFlash > 0.2 ? "scale-110" : ""} ${u.stunTimer > 0 ? "opacity-75" : ""}`}
+                      >
+                        {u.foe === "boss" && (
+                          <span className="pointer-events-none absolute h-[86%] w-[86%] animate-pulse rounded-full border-2 border-rose-500/60" />
+                        )}
                         <img
                           src={u.sprite}
                           alt={u.name}
-                          className="h-[88%] w-[88%] object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)]"
+                          className={`h-[88%] w-[88%] object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.75)] ${u.foe === "boss" ? "scale-110" : ""}`}
                         />
                         {u.stunTimer > 0 && (
                           <span className="absolute -top-1 text-[10px] font-bold text-amber-300">眩晕</span>
@@ -983,14 +1074,125 @@ export default function TacticsPage() {
                   <div className="font-mono text-base font-bold text-sky-300">{relics.length}</div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={startNewRun}
-                className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-500 to-sky-500 px-5 text-sm font-bold text-white transition hover:brightness-110"
-              >
-                <RotateCcw size={15} />
-                再来一局
-              </button>
+              <div className="mt-5 flex flex-col gap-2">
+                {phase === "victory" && (
+                  <button
+                    type="button"
+                    onClick={enterEndless}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-5 text-sm font-bold text-white shadow-lg shadow-amber-600/25 transition hover:brightness-110"
+                  >
+                    <InfinityIcon size={16} />
+                    继续无尽星渊 →
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={startNewRun}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-500 to-sky-500 px-5 text-sm font-bold text-white transition hover:brightness-110"
+                >
+                  <RotateCcw size={15} />
+                  再来一局
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 羁绊与棋子图鉴速查弹窗 */}
+        {codexTrait && (
+          <div
+            className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/78 p-3 backdrop-blur-xs"
+            onClick={() => setCodexTrait(null)}
+          >
+            <div
+              className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-900/96 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+                <div className="flex items-center gap-2 text-sm font-bold text-white">
+                  <BookOpen size={15} className="text-sky-300" />
+                  羁绊与棋子图鉴
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCodexTrait(null)}
+                  className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="flex gap-1.5 border-b border-slate-800/80 px-4 py-2 overflow-x-auto">
+                {TRAIT_ORDER.map((tk) => {
+                  const t = TRAITS[tk]
+                  const active = codexTrait === tk
+                  return (
+                    <button
+                      key={tk}
+                      type="button"
+                      onClick={() => setCodexTrait(tk)}
+                      className={`shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                        active ? "text-white" : "border-slate-700 bg-slate-950/70 text-slate-400 hover:text-slate-200"
+                      }`}
+                      style={active ? { borderColor: t.color, background: `${t.color}28`, color: t.color } : undefined}
+                    >
+                      {t.name} ({traitMap[tk].count})
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="overflow-y-auto p-4">
+                <div className="mb-3 rounded-xl border border-slate-700/80 bg-slate-950/65 p-3 text-xs">
+                  <div className="font-bold" style={{ color: TRAITS[codexTrait].color }}>
+                    {TRAITS[codexTrait].name}羁绊加成
+                  </div>
+                  <div className="mt-1.5 space-y-1 text-slate-300">
+                    <div>
+                      <span className="font-mono text-sky-300">({TRAITS[codexTrait].thresholds[0]})</span>{" "}
+                      {TRAITS[codexTrait].bonusDesc[0]}
+                    </div>
+                    <div>
+                      <span className="font-mono text-amber-300">({TRAITS[codexTrait].thresholds[1]})</span>{" "}
+                      {TRAITS[codexTrait].bonusDesc[1]}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {UNIT_ORDER.filter((r) => UNIT_SPECS[r].traits.includes(codexTrait)).map((r) => {
+                    const spec = UNIT_SPECS[r]
+                    const onBoard = boardUnits.some((u) => u.role === r)
+                    return (
+                      <div
+                        key={r}
+                        className={`flex items-start gap-3 rounded-xl border p-2.5 ${
+                          onBoard
+                            ? "border-emerald-500/45 bg-emerald-950/20"
+                            : "border-slate-800 bg-slate-950/60"
+                        }`}
+                      >
+                        <img src={spec.sprite} alt={spec.name} className="h-11 w-11 shrink-0 object-contain" />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="font-bold text-white">{spec.name}</span>
+                            <span className="font-mono text-amber-300">{spec.cost}金</span>
+                            <span className="text-[10.5px] text-slate-400">
+                              {spec.range <= 2 ? "近战" : "远程"} · 血 {spec.hp} · 攻 {spec.atk}
+                            </span>
+                            {onBoard && (
+                              <span className="ml-auto rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                已上阵
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 text-[11px] leading-snug text-slate-300">
+                            <span className="font-semibold text-sky-300">{spec.skillName}：</span>
+                            {spec.skillDesc}
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1005,18 +1207,45 @@ export default function TacticsPage() {
               {Array.from({ length: BENCH_SIZE }).map((_, slot) => {
                 const u = benchUnits.find((x) => x.slot === slot)
                 const isSel = u && u.uid === selectedUid
+                const benchKey = `k:${slot}`
+                const isDragTarget = dragUid !== null && dragOver === benchKey
                 return (
                   <button
                     key={slot}
                     type="button"
                     disabled={!inPrep}
+                    draggable={inPrep && !!u}
+                    onDragStart={(e) => {
+                      if (!u || !inPrep) return
+                      setDragUid(u.uid)
+                      e.dataTransfer.setData("text/plain", u.uid)
+                      e.dataTransfer.effectAllowed = "move"
+                    }}
+                    onDragEnd={() => { setDragUid(null); setDragOver(null) }}
+                    onDragOver={(e) => {
+                      if (!inPrep) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = "move"
+                      if (dragOver !== benchKey) setDragOver(benchKey)
+                    }}
+                    onDragLeave={() => { if (dragOver === benchKey) setDragOver(null) }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (!inPrep) return
+                      const uid = dragUid || e.dataTransfer.getData("text/plain")
+                      setDragUid(null)
+                      setDragOver(null)
+                      if (uid) moveUnitTo(uid, { loc: "bench", slot })
+                    }}
                     onClick={() => handleBenchClick(slot)}
                     className={`relative flex h-11 items-center justify-center rounded-lg border transition ${
-                      isSel
-                        ? "border-amber-300 bg-amber-500/20 ring-1 ring-amber-300"
-                        : u
-                          ? "border-slate-600 bg-slate-900 hover:border-sky-400"
-                          : "border-dashed border-slate-700/80 bg-slate-950/70"
+                      isDragTarget
+                        ? "border-amber-300 bg-amber-400/25 ring-2 ring-amber-300/70"
+                        : isSel
+                          ? "border-amber-300 bg-amber-500/20 ring-1 ring-amber-300"
+                          : u
+                            ? `border-slate-600 bg-slate-900 hover:border-sky-400 ${starRingClass(u.star)}`
+                            : "border-dashed border-slate-700/80 bg-slate-950/70"
                     }`}
                   >
                     {u ? (
@@ -1024,9 +1253,10 @@ export default function TacticsPage() {
                         <img
                           src={UNIT_SPECS[u.role].sprite}
                           alt={UNIT_SPECS[u.role].name}
+                          draggable={false}
                           className="h-8 w-8 object-contain"
                         />
-                        <span className="absolute -top-0.5 right-0.5">
+                        <span className="pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2">
                           <Stars star={u.star} />
                         </span>
                       </>
@@ -1055,7 +1285,21 @@ export default function TacticsPage() {
                 className="inline-flex h-11 items-center gap-1 rounded-xl border border-amber-400/40 bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RefreshCw size={13} />
-                <span>刷新 ({rollCost})</span>
+                <span>刷({rollCost})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShopLocked((l) => !l)}
+                title={shopLocked ? "已锁定商店（回合结束不自动刷新）" : "锁定商店"}
+                aria-label={shopLocked ? "解锁商店" : "锁定商店"}
+                aria-pressed={shopLocked}
+                className={`inline-flex h-11 w-10 items-center justify-center rounded-xl border transition ${
+                  shopLocked
+                    ? "border-amber-400/70 bg-amber-500/22 text-amber-200"
+                    : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                }`}
+              >
+                {shopLocked ? <Lock size={14} /> : <Unlock size={14} />}
               </button>
               <button
                 type="button"
