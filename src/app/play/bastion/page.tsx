@@ -47,6 +47,7 @@ import {
   type MapDef,
   type TowerType,
 } from "@play/lib/bastion-types"
+import { BASTION_ASSET_URLS, TOWER_ASSET_KEY } from "@play/lib/bastion-assets"
 
 const INIT_SNAP: BastionSnapshot = {
   phase: "menu",
@@ -339,19 +340,22 @@ export default function BastionPage() {
         {/* 选中已建防御塔时的紧凑管理浮条 */}
         {inPlay && snap.selectedTower && activeTowerSpec && (
           <div className="absolute bottom-2.5 left-1/2 z-20 flex w-[calc(100%-1rem)] max-w-md -translate-x-1/2 items-center justify-between gap-2 rounded-xl border border-slate-600/80 bg-slate-950/92 px-3 py-2 shadow-2xl backdrop-blur-md">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-white sm:text-sm">
-                <span
-                  className="inline-block h-2.5 w-2.5 rounded-full"
-                  style={{ background: activeTowerSpec.color }}
-                />
-                <span>{activeTowerSpec.name}</span>
-                <span className="font-mono text-amber-300">Lv.{snap.selectedTower.level}</span>
-              </div>
-              <div className="mt-0.5 flex items-center gap-2 font-mono text-[10.5px] text-slate-400">
-                <span>伤 {snap.selectedTower.damage}</span>
-                <span>速 {snap.selectedTower.fireRate}/s</span>
-                <span>程 {snap.selectedTower.range}</span>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src={BASTION_ASSET_URLS[TOWER_ASSET_KEY[activeTowerSpec.type]]}
+                alt={activeTowerSpec.name}
+                className="h-9 w-9 shrink-0 rounded-lg border border-slate-700/80 bg-slate-900 p-0.5 object-contain"
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-white sm:text-sm">
+                  <span>{activeTowerSpec.name}</span>
+                  <span className="font-mono text-amber-300">Lv.{snap.selectedTower.level}</span>
+                </div>
+                <div className="mt-0.5 flex items-center gap-2 font-mono text-[10.5px] text-slate-400">
+                  <span>伤 {snap.selectedTower.damage}</span>
+                  <span>速 {snap.selectedTower.fireRate}/s</span>
+                  <span>程 {snap.selectedTower.range}</span>
+                </div>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -581,7 +585,7 @@ export default function BastionPage() {
       {/* 底部战术建造与召波栏 */}
       <footer className="shrink-0 border-t border-slate-800/90 bg-slate-950/95 px-2 py-2 md:px-4">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          {/* 4 类防御塔选塔按钮 */}
+          {/* 4 类防御塔选塔按钮（直接展示高清炮塔缩略图） */}
           <div className="grid grid-cols-4 gap-1.5 sm:flex sm:gap-2">
             {TOWER_ORDER.map((type: TowerType) => {
               const spec = TOWER_SPECS[type]
@@ -594,25 +598,36 @@ export default function BastionPage() {
                   disabled={!inPlay}
                   onClick={() => engineRef.current?.selectBuild(active ? null : type)}
                   title={`${spec.name}（${spec.hotkey}）：${spec.desc}`}
-                  className={`relative flex min-h-[46px] flex-col items-center justify-center rounded-xl border px-1.5 py-1 transition sm:min-w-[98px] sm:items-start sm:px-3 ${
+                  className={`relative flex min-h-[58px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 transition sm:min-h-[52px] sm:min-w-[126px] sm:flex-row sm:justify-start sm:gap-2 sm:px-2.5 sm:py-1 ${
                     active
-                      ? "border-sky-400 bg-sky-500/18 shadow-[0_0_16px_rgba(56,189,248,0.22)]"
-                      : "border-slate-700/80 bg-slate-900 hover:border-slate-500"
+                      ? "bg-slate-800/95 shadow-lg"
+                      : "border-slate-700/80 bg-slate-900/90 hover:border-slate-500"
                   } ${!canAfford ? "opacity-55" : ""} disabled:opacity-40`}
+                  style={
+                    active
+                      ? {
+                          borderColor: spec.color,
+                          boxShadow: `0 0 16px ${spec.color}44`,
+                        }
+                      : undefined
+                  }
                 >
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="inline-block h-2.5 w-2.5 rounded-full"
-                      style={{ background: spec.color, boxShadow: `0 0 8px ${spec.color}` }}
-                    />
-                    <span className="text-xs font-bold text-white sm:hidden">{spec.short}</span>
-                    <span className="hidden text-xs font-bold text-white sm:inline">{spec.name}</span>
-                  </div>
-                  <div className="mt-0.5 flex w-full items-center justify-center gap-1.5 font-mono text-[10.5px] sm:justify-between">
-                    <span className={canAfford ? "text-amber-300" : "text-rose-400"}>{spec.cost}金</span>
-                    <span className="hidden rounded bg-slate-800 px-1 text-[9.5px] text-slate-400 sm:inline">
-                      {spec.hotkey}
-                    </span>
+                  <img
+                    src={BASTION_ASSET_URLS[TOWER_ASSET_KEY[type]]}
+                    alt={spec.name}
+                    className="h-7 w-7 shrink-0 object-contain sm:h-9 sm:w-9"
+                  />
+                  <div className="flex min-w-0 flex-col items-center sm:items-start">
+                    <div className="flex w-full items-center justify-center gap-1 sm:justify-start">
+                      <span className="text-[11px] font-bold leading-tight text-white sm:hidden">{spec.short}</span>
+                      <span className="hidden text-xs font-bold leading-tight text-white sm:inline">{spec.name}</span>
+                    </div>
+                    <div className="mt-0.5 flex w-full items-center justify-center gap-1.5 font-mono text-[10px] leading-tight sm:justify-start sm:text-[10.5px]">
+                      <span className={canAfford ? "text-amber-300" : "text-rose-400"}>{spec.cost}金</span>
+                      <span className="hidden rounded bg-slate-800 px-1 text-[9.5px] text-slate-400 sm:inline">
+                        {spec.hotkey}
+                      </span>
+                    </div>
                   </div>
                 </button>
               )

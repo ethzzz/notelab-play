@@ -21,8 +21,8 @@
 
 @layer base {
   html, body { height: 100%; }
-  /* 预留滚动条空间：滚动条出现/消失时内容不再左右跳动 */
-  html { scrollbar-gutter: stable; }
+  /* 全屏游戏台整页 100dvh 固定，不再预留白底滚动条槽位（修复移动端深底右侧 8px 亮条） */
+  html { scrollbar-gutter: auto; }
   body {
     background: var(--background);
     color: var(--foreground);

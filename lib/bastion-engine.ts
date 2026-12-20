@@ -29,6 +29,7 @@ import {
   sfxWave,
   sfxWin,
 } from "./bastion-audio"
+import { BastionAssets, ENEMY_ASSET_KEY, TOWER_ASSET_KEY } from "./bastion-assets"
 
 export interface TowerEntity {
   id: number
@@ -40,6 +41,7 @@ export interface TowerEntity {
   angle: number
   cooldown: number
   recoil: number
+  muzzleFlash: number
 }
 
 interface EnemyEntity {
@@ -47,6 +49,7 @@ interface EnemyEntity {
   type: EnemyType
   x: number // 格坐标（连续）
   y: number
+  angle: number // 朝向角（弧度，随行进方向更新）
   segIdx: number
   segDist: number
   progress: number // 总行进距离（索敌优先打最靠前）
@@ -204,6 +207,7 @@ export class BastionEngine {
 
   private lastSnapAt = 0
   private dirty = true
+  private assets = new BastionAssets()
   private onSnapshot: (s: BastionSnapshot) => void
   private onFinish: (sum: FinishSummary) => void
 
@@ -219,6 +223,7 @@ export class BastionEngine {
     this.segLengths = this.calcSegLengths()
     this.onSnapshot = onSnapshot
     this.onFinish = onFinish
+    this.assets.preload()
     this.resetState(initialMap, "menu")
   }
 
@@ -378,6 +383,7 @@ export class BastionEngine {
             angle: 0,
             cooldown: 0.1,
             recoil: 0,
+            muzzleFlash: 0,
           }
           this.towers.push(tower)
           this.selectedTowerId = tower.id
@@ -511,11 +517,13 @@ export class BastionEngine {
     const waveMul = Math.pow(1.19, this.wave - 1) * this.map.hpScale
     const maxHp = Math.round(spec.maxHp * waveMul)
     const start = this.waypoints[0]
+    const nextPt = this.waypoints[1] ?? start
     this.enemies.push({
       id: this.nextId++,
       type,
       x: start.x,
       y: start.y,
+      angle: Math.atan2(nextPt.y - start.y, nextPt.x - start.x),
       segIdx: 0,
       segDist: 0,
       progress: 0,
@@ -594,12 +602,19 @@ export class BastionEngine {
       const t = this.segLengths[e.segIdx] > 0 ? e.segDist / this.segLengths[e.segIdx] : 0
       e.x = a.x + (b.x - a.x) * t
       e.y = a.y + (b.y - a.y) * t
+      const targetAngle = Math.atan2(b.y - a.y, b.x - a.x)
+      // 平滑转向，拐弯不生硬
+      let diff = targetAngle - e.angle
+      while (diff > Math.PI) diff -= Math.PI * 2
+      while (diff < -Math.PI) diff += Math.PI * 2
+      e.angle += diff * Math.min(1, dt * 10)
     }
   }
 
   private stepTowers(dt: number): void {
     for (const t of this.towers) {
       t.recoil = Math.max(0, t.recoil - dt * 6)
+      t.muzzleFlash = Math.max(0, t.muzzleFlash - dt * 9)
       t.cooldown = Math.max(0, t.cooldown - dt)
       const spec = TOWER_SPECS[t.type]
       const st = towerStats(spec, t.level)
@@ -620,6 +635,7 @@ export class BastionEngine {
       if (t.cooldown > 0) continue
       t.cooldown = 1 / st.fireRate
       t.recoil = 1
+      t.muzzleFlash = 1
 
       if (t.type === "frost") {
         // 范围冰霜脉冲
@@ -829,12 +845,39 @@ export class BastionEngine {
     const offX = (width - cell * GRID_COLS) / 2
     const offY = (height - cell * GRID_ROWS) / 2
 
-    // 背景星空底板
+    // 背景星空金属甲板底板
     const bg = ctx.createLinearGradient(0, 0, 0, height)
     bg.addColorStop(0, "#0a0f1d")
     bg.addColorStop(1, "#0f172a")
     ctx.fillStyle = bg
     ctx.fillRect(0, 0, width, height)
+
+    const deck = this.assets.get("bgDeck")
+    if (deck) {
+      const iw = deck.naturalWidth
+      const ih = deck.naturalHeight
+      const scale = Math.max(width / iw, height / ih)
+      const dw = iw * scale
+      const dh = ih * scale
+      ctx.save()
+      ctx.globalAlpha = 0.78
+      ctx.drawImage(deck, (width - dw) / 2, (height - dh) / 2, dw, dh)
+      ctx.restore()
+
+      // 柔和暗角增强棋盘聚焦感
+      const vig = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        Math.min(width, height) * 0.25,
+        width / 2,
+        height / 2,
+        Math.max(width, height) * 0.72,
+      )
+      vig.addColorStop(0, "rgba(6, 10, 20, 0.08)")
+      vig.addColorStop(1, "rgba(5, 8, 16, 0.68)")
+      ctx.fillStyle = vig
+      ctx.fillRect(0, 0, width, height)
+    }
 
     ctx.save()
     if (this.shake > 0.2) {
@@ -842,45 +885,64 @@ export class BastionEngine {
     }
     ctx.translate(offX, offY)
 
-    // 1. 棋盘格与可建区域
+    // 1. 棋盘格与金属可建平台
+    const boardW = GRID_COLS * cell
+    const boardH = GRID_ROWS * cell
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.16)"
+    ctx.lineWidth = 1.5
+    ctx.strokeRect(-2, -2, boardW + 4, boardH + 4)
+
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const isPath = this.pathKeys.has(`${c},${r}`)
         const x = c * cell
         const y = r * cell
         if (!isPath) {
-          ctx.fillStyle = (c + r) % 2 === 0 ? "rgba(30, 41, 59, 0.58)" : "rgba(23, 33, 50, 0.58)"
-          ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2)
-          ctx.strokeStyle = "rgba(148, 163, 184, 0.08)"
+          ctx.fillStyle = (c + r) % 2 === 0 ? "rgba(18, 28, 44, 0.44)" : "rgba(12, 20, 34, 0.44)"
+          ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4)
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.16)"
           ctx.lineWidth = 1
-          ctx.strokeRect(x + 1.5, y + 1.5, cell - 3, cell - 3)
+          ctx.strokeRect(x + 2.5, y + 2.5, cell - 5, cell - 5)
+          // 细微四角战术标记
+          const arm = Math.max(3, cell * 0.09)
+          ctx.strokeStyle = "rgba(125, 211, 252, 0.18)"
+          ctx.beginPath()
+          ctx.moveTo(x + 3, y + 3 + arm); ctx.lineTo(x + 3, y + 3); ctx.lineTo(x + 3 + arm, y + 3)
+          ctx.moveTo(x + cell - 3 - arm, y + cell - 3); ctx.lineTo(x + cell - 3, y + cell - 3); ctx.lineTo(x + cell - 3, y + cell - 3 - arm)
+          ctx.stroke()
         }
       }
     }
 
-    // 2. 敌方行进路径发光槽道
+    // 2. 敌方行进路径立体凹槽装甲道
     if (this.waypoints.length > 1) {
       ctx.lineCap = "round"
       ctx.lineJoin = "round"
 
-      // 外槽暗边
-      ctx.strokeStyle = "rgba(2, 6, 23, 0.85)"
+      // 外缘金属护边
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.16)"
+      ctx.lineWidth = cell * 0.84
+      this.tracePath(ctx, cell)
+      ctx.stroke()
+
+      // 外槽深邃阴影
+      ctx.strokeStyle = "rgba(3, 7, 18, 0.92)"
       ctx.lineWidth = cell * 0.78
       this.tracePath(ctx, cell)
       ctx.stroke()
 
-      // 内槽微光
-      ctx.strokeStyle = "rgba(30, 58, 95, 0.52)"
-      ctx.lineWidth = cell * 0.62
+      // 内槽金属导轨面
+      ctx.strokeStyle = "rgba(26, 44, 72, 0.78)"
+      ctx.lineWidth = cell * 0.6
       this.tracePath(ctx, cell)
       ctx.stroke()
 
       // 中心动态虚线引导
       ctx.save()
       ctx.setLineDash([cell * 0.16, cell * 0.24])
-      ctx.lineDashOffset = -this.time * cell * 0.9
-      ctx.strokeStyle = this.map.accent + "66"
-      ctx.lineWidth = Math.max(2, cell * 0.05)
+      ctx.lineDashOffset = -this.time * cell * 0.95
+      ctx.strokeStyle = this.map.accent + "88"
+      ctx.lineWidth = Math.max(2, cell * 0.052)
       this.tracePath(ctx, cell)
       ctx.stroke()
       ctx.restore()
@@ -909,19 +971,28 @@ export class BastionEngine {
       if (c >= 0 && c < GRID_COLS && r >= 0 && r < GRID_ROWS) {
         const spec = TOWER_SPECS[this.selectedBuild]
         const can = this.canBuildAt(c, r) && this.gold >= spec.cost
-        ctx.fillStyle = can ? "rgba(16, 185, 129, 0.22)" : "rgba(244, 63, 94, 0.24)"
+        ctx.fillStyle = can ? "rgba(16, 185, 129, 0.2)" : "rgba(244, 63, 94, 0.24)"
         ctx.fillRect(c * cell + 2, r * cell + 2, cell - 4, cell - 4)
-        ctx.strokeStyle = can ? "rgba(52, 211, 153, 0.85)" : "rgba(251, 113, 133, 0.85)"
+        ctx.strokeStyle = can ? "rgba(52, 211, 153, 0.88)" : "rgba(251, 113, 133, 0.88)"
         ctx.lineWidth = 2
         ctx.strokeRect(c * cell + 2, r * cell + 2, cell - 4, cell - 4)
         if (can) {
           ctx.beginPath()
           ctx.arc((c + 0.5) * cell, (r + 0.5) * cell, spec.range * cell, 0, Math.PI * 2)
-          ctx.fillStyle = spec.color + "16"
+          ctx.fillStyle = spec.color + "18"
           ctx.fill()
-          ctx.strokeStyle = spec.color + "77"
+          ctx.strokeStyle = spec.color + "88"
           ctx.lineWidth = 1.25
           ctx.stroke()
+          // 预览炮塔虚影
+          const previewImg = this.assets.get(TOWER_ASSET_KEY[spec.type])
+          if (previewImg) {
+            const s = cell * 0.86
+            ctx.save()
+            ctx.globalAlpha = 0.55
+            ctx.drawImage(previewImg, (c + 0.5) * cell - s / 2, (r + 0.5) * cell - s / 2, s, s)
+            ctx.restore()
+          }
         }
       }
     }
@@ -1069,16 +1140,39 @@ export class BastionEngine {
     ctx.save()
     ctx.translate(x, y)
     const pulse = 0.92 + Math.sin(this.time * 3.2) * 0.08
-    const grad = ctx.createRadialGradient(0, 0, cell * 0.08, 0, 0, cell * 0.46 * pulse)
-    grad.addColorStop(0, coreColor + "cc")
-    grad.addColorStop(0.6, coreColor + "33")
+    const grad = ctx.createRadialGradient(0, 0, cell * 0.1, 0, 0, cell * 0.56 * pulse)
+    grad.addColorStop(0, coreColor + "b0")
+    grad.addColorStop(0.55, coreColor + "2b")
     grad.addColorStop(1, coreColor + "00")
     ctx.fillStyle = grad
     ctx.beginPath()
-    ctx.arc(0, 0, cell * 0.46 * pulse, 0, Math.PI * 2)
+    ctx.arc(0, 0, cell * 0.56 * pulse, 0, Math.PI * 2)
     ctx.fill()
 
-    // 六角护盾基座
+    // 接触阴影
+    ctx.fillStyle = "rgba(0, 0, 0, 0.52)"
+    ctx.beginPath()
+    ctx.ellipse(0, cell * 0.08, cell * 0.42, cell * 0.36, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    const sprite = this.assets.get("baseCore")
+    if (sprite) {
+      const s = cell * 0.94
+      ctx.drawImage(sprite, -s / 2, -s / 2, s, s)
+      // 血量警戒脉冲环
+      if (hpRatio <= 0.5) {
+        ctx.strokeStyle = coreColor
+        ctx.lineWidth = 2.2
+        ctx.globalAlpha = 0.5 + Math.sin(this.time * 6) * 0.35
+        ctx.beginPath()
+        ctx.arc(0, 0, cell * 0.44, 0, Math.PI * 2)
+        ctx.stroke()
+      }
+      ctx.restore()
+      return
+    }
+
+    // 兜底矢量绘制
     ctx.beginPath()
     for (let i = 0; i < 6; i++) {
       const a = (Math.PI / 3) * i - Math.PI / 6
@@ -1093,8 +1187,6 @@ export class BastionEngine {
     ctx.strokeStyle = coreColor
     ctx.lineWidth = 2.2
     ctx.stroke()
-
-    // 发光核心
     ctx.fillStyle = coreColor
     ctx.beginPath()
     ctx.arc(0, 0, cell * 0.12 * pulse, 0, Math.PI * 2)
@@ -1106,82 +1198,90 @@ export class BastionEngine {
     const spec = TOWER_SPECS[t.type]
     const cx = (t.c + 0.5) * cell
     const cy = (t.r + 0.5) * cell
-    const baseR = cell * 0.36
+    const baseR = cell * 0.4
 
     ctx.save()
     ctx.translate(cx, cy)
 
-    // 底座
+    // 选中 / 升级光环
+    if (selected) {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.9)"
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(0, 0, cell * 0.46, 0, Math.PI * 2)
+      ctx.stroke()
+    } else if (t.level >= 2) {
+      ctx.strokeStyle = t.level === 3 ? "#fde047aa" : spec.color + "88"
+      ctx.lineWidth = t.level === 3 ? 2.2 : 1.5
+      ctx.beginPath()
+      ctx.arc(0, 0, cell * 0.44, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+
+    // 立体接触阴影
+    ctx.fillStyle = "rgba(0, 0, 0, 0.52)"
     ctx.beginPath()
-    ctx.roundRect(-baseR, -baseR, baseR * 2, baseR * 2, cell * 0.12)
-    ctx.fillStyle = "#111827"
+    ctx.ellipse(0, cell * 0.08, cell * 0.39, cell * 0.34, 0, 0, Math.PI * 2)
     ctx.fill()
-    ctx.strokeStyle = selected ? "#ffffff" : spec.color + "bb"
-    ctx.lineWidth = selected ? 2.4 : 1.6
-    ctx.stroke()
 
-    // 旋转炮塔
-    ctx.save()
-    if (t.type !== "frost") ctx.rotate(t.angle)
-    const kick = t.recoil * cell * 0.06
-    ctx.translate(-kick, 0)
+    const sprite = this.assets.get(TOWER_ASSET_KEY[t.type])
+    if (sprite) {
+      ctx.save()
+      if (t.type === "frost") ctx.rotate(this.time * 0.45)
+      else ctx.rotate(t.angle)
+      const kick = t.recoil * cell * 0.06
+      ctx.translate(-kick, 0)
+      const size = cell * (t.level === 3 ? 0.98 : t.level === 2 ? 0.93 : 0.89)
+      ctx.drawImage(sprite, -size / 2, -size / 2, size, size)
 
-    if (t.type === "pulse") {
+      // 枪口发射火光
+      if (t.muzzleFlash > 0.15 && t.type !== "frost") {
+        ctx.globalAlpha = t.muzzleFlash * 0.9
+        const mx = cell * (t.type === "rail" ? 0.44 : 0.38)
+        const mr = cell * (t.type === "cannon" ? 0.2 : 0.14) * t.muzzleFlash
+        const mg = ctx.createRadialGradient(mx, 0, 1, mx, 0, mr)
+        mg.addColorStop(0, "#ffffff")
+        mg.addColorStop(0.5, spec.colorLight)
+        mg.addColorStop(1, "rgba(255,255,255,0)")
+        ctx.fillStyle = mg
+        ctx.beginPath()
+        ctx.arc(mx, 0, mr, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
+    } else {
+      // 兜底矢量绘制
+      ctx.beginPath()
+      ctx.roundRect(-baseR, -baseR, baseR * 2, baseR * 2, cell * 0.12)
+      ctx.fillStyle = "#111827"
+      ctx.fill()
+      ctx.strokeStyle = selected ? "#ffffff" : spec.color + "bb"
+      ctx.lineWidth = selected ? 2.4 : 1.6
+      ctx.stroke()
+
+      ctx.save()
+      if (t.type !== "frost") ctx.rotate(t.angle)
+      const kick = t.recoil * cell * 0.06
+      ctx.translate(-kick, 0)
       ctx.fillStyle = spec.color
       ctx.fillRect(0, -cell * 0.06, cell * 0.3, cell * 0.12)
       ctx.beginPath()
       ctx.arc(0, 0, cell * 0.18, 0, Math.PI * 2)
       ctx.fillStyle = spec.colorLight
       ctx.fill()
-    } else if (t.type === "frost") {
-      ctx.rotate(this.time * 0.8)
-      ctx.strokeStyle = spec.colorLight
-      ctx.lineWidth = 2
-      for (let i = 0; i < 6; i++) {
-        ctx.rotate(Math.PI / 3)
-        ctx.beginPath()
-        ctx.moveTo(0, 0)
-        ctx.lineTo(cell * 0.24, 0)
-        ctx.stroke()
-      }
-      ctx.fillStyle = spec.color
-      ctx.beginPath()
-      ctx.arc(0, 0, cell * 0.13, 0, Math.PI * 2)
-      ctx.fill()
-    } else if (t.type === "cannon") {
-      ctx.fillStyle = spec.color
-      ctx.fillRect(-cell * 0.06, -cell * 0.1, cell * 0.38, cell * 0.2)
-      ctx.beginPath()
-      ctx.arc(0, 0, cell * 0.22, 0, Math.PI * 2)
-      ctx.fillStyle = "#451a03"
-      ctx.fill()
-      ctx.strokeStyle = spec.colorLight
-      ctx.lineWidth = 2
-      ctx.stroke()
-    } else {
-      // 轨道狙
-      ctx.fillStyle = spec.color
-      ctx.fillRect(0, -cell * 0.045, cell * 0.42, cell * 0.09)
-      ctx.fillStyle = spec.colorLight
-      ctx.fillRect(cell * 0.08, -cell * 0.02, cell * 0.32, cell * 0.04)
-      ctx.beginPath()
-      ctx.moveTo(cell * 0.18, 0)
-      ctx.lineTo(-cell * 0.18, -cell * 0.16)
-      ctx.lineTo(-cell * 0.12, 0)
-      ctx.lineTo(-cell * 0.18, cell * 0.16)
-      ctx.closePath()
-      ctx.fillStyle = spec.colorLight
-      ctx.fill()
+      ctx.restore()
     }
-    ctx.restore()
 
-    // 等级星点（底部）
+    // 等级星徽（底部居中小圆点 + 暗边）
     for (let i = 0; i < t.level; i++) {
-      const dx = (i - (t.level - 1) / 2) * cell * 0.16
+      const dx = (i - (t.level - 1) / 2) * cell * 0.17
       ctx.beginPath()
-      ctx.arc(dx, baseR - cell * 0.09, cell * 0.048, 0, Math.PI * 2)
+      ctx.arc(dx, baseR - cell * 0.04, cell * 0.058, 0, Math.PI * 2)
       ctx.fillStyle = "#fde047"
       ctx.fill()
+      ctx.strokeStyle = "#090d14"
+      ctx.lineWidth = 1.4
+      ctx.stroke()
     }
 
     ctx.restore()
@@ -1190,75 +1290,77 @@ export class BastionEngine {
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyEntity, cell: number): void {
     const spec = ENEMY_SPECS[e.type]
     const x = e.x * cell
-    const y = e.y * cell + Math.sin(e.wobble) * cell * 0.025
+    const y = e.y * cell + Math.sin(e.wobble) * cell * 0.02
     const r = e.radius * cell
 
     ctx.save()
     ctx.translate(x, y)
 
+    // 地面投影
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)"
+    ctx.beginPath()
+    ctx.ellipse(0, r * 0.3, r * 0.9, r * 0.65, 0, 0, Math.PI * 2)
+    ctx.fill()
+
     // 减速冰环
     if (e.slowTimer > 0) {
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.8)"
-      ctx.lineWidth = 1.6
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.88)"
+      ctx.lineWidth = 1.8
       ctx.beginPath()
-      ctx.arc(0, 0, r + cell * 0.055, 0, Math.PI * 2)
+      ctx.arc(0, 0, r + cell * 0.06, 0, Math.PI * 2)
       ctx.stroke()
     }
 
-    ctx.fillStyle = e.hitFlash > 0.25 ? "#ffffff" : spec.color
-    ctx.strokeStyle = "rgba(2, 6, 23, 0.8)"
-    ctx.lineWidth = 1.5
-
-    ctx.beginPath()
-    if (e.type === "scout") {
-      // 菱形
-      ctx.moveTo(0, -r)
-      ctx.lineTo(r * 0.85, 0)
-      ctx.lineTo(0, r)
-      ctx.lineTo(-r * 0.85, 0)
-      ctx.closePath()
-    } else if (e.type === "swarm") {
-      // 三角
-      ctx.moveTo(0, -r)
-      ctx.lineTo(r, r * 0.85)
-      ctx.lineTo(-r, r * 0.85)
-      ctx.closePath()
-    } else if (e.type === "tank") {
-      // 六角重甲
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI / 3) * i
-        const px = Math.cos(a) * r
-        const py = Math.sin(a) * r
-        if (i === 0) ctx.moveTo(px, py)
-        else ctx.lineTo(px, py)
-      }
-      ctx.closePath()
-    } else if (e.type === "boss") {
-      // 八角星环母舰
-      for (let i = 0; i < 16; i++) {
-        const a = (Math.PI / 8) * i + this.time * 0.7
-        const rr = i % 2 === 0 ? r : r * 0.68
-        const px = Math.cos(a) * rr
-        const py = Math.sin(a) * rr
-        if (i === 0) ctx.moveTo(px, py)
-        else ctx.lineTo(px, py)
-      }
-      ctx.closePath()
-    } else {
-      // 步兵圆盾
-      ctx.arc(0, 0, r, 0, Math.PI * 2)
+    // Boss 威胁脉冲光环
+    if (e.type === "boss") {
+      ctx.save()
+      ctx.globalAlpha = 0.25 + Math.sin(this.time * 5) * 0.12
+      ctx.strokeStyle = "#f43f5e"
+      ctx.lineWidth = 2.5
+      ctx.beginPath()
+      ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.restore()
     }
-    ctx.fill()
-    ctx.stroke()
 
-    // 血条（仅受伤或 Boss 常驻显示）
+    const sprite = this.assets.get(ENEMY_ASSET_KEY[e.type])
+    if (sprite) {
+      ctx.save()
+      if (e.type === "boss") ctx.rotate(this.time * 0.65)
+      else ctx.rotate(e.angle)
+      const scale = e.type === "boss" ? 2.15 : e.type === "tank" ? 2.1 : 2.25
+      const sz = r * scale
+      ctx.drawImage(sprite, -sz / 2, -sz / 2, sz, sz)
+      ctx.restore()
+
+      // 受击瞬间高亮白闪
+      if (e.hitFlash > 0.25) {
+        ctx.save()
+        ctx.globalAlpha = Math.min(0.65, e.hitFlash * 0.65)
+        ctx.fillStyle = "#ffffff"
+        ctx.beginPath()
+        ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      }
+    } else {
+      ctx.fillStyle = e.hitFlash > 0.25 ? "#ffffff" : spec.color
+      ctx.strokeStyle = "rgba(2, 6, 23, 0.8)"
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.arc(0, 0, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    }
+
+    // 圆角血条（受伤或 Boss 常驻显示）
     if (e.hp < e.maxHp || e.type === "boss") {
-      const bw = Math.max(r * 2.1, cell * 0.42)
-      const bh = Math.max(3, cell * 0.065)
+      const bw = Math.max(r * 2.1, cell * 0.44)
+      const bh = Math.max(3.5, cell * 0.068)
       const bx = -bw / 2
-      const by = -r - bh - cell * 0.07
-      ctx.fillStyle = "rgba(2, 6, 23, 0.78)"
-      ctx.fillRect(bx, by, bw, bh)
+      const by = -r - bh - cell * 0.08
+      ctx.fillStyle = "rgba(2, 6, 23, 0.86)"
+      ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2)
       const ratio = Math.max(0, Math.min(1, e.hp / e.maxHp))
       ctx.fillStyle = ratio > 0.5 ? "#34d399" : ratio > 0.25 ? "#fbbf24" : "#f43f5e"
       ctx.fillRect(bx, by, bw * ratio, bh)
