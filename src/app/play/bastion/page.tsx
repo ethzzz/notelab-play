@@ -1,7 +1,7 @@
 "use client"
 // 《星港防线》主游玩页（/play/bastion）
 // - 固定 11×7 战术沙盘 Canvas 2D 高清自适应（PC 横屏 / 手机竖屏完整可见）；
-// - 复用 @notelab/shared/gameSave 实现云端 / 本地双轨存档；
+// - 复用 @shared/gameSave 实现云端 / 本地双轨存档；
 // - 顶部留出 pt-14 避开 PlayShell 浮层「游戏中心 / 全屏」胶囊。
 
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -22,7 +22,7 @@ import {
   X,
   Zap,
 } from "lucide-react"
-import { track } from "@notelab/shared/track"
+import { track } from "@shared/track"
 import {
   BastionEngine,
   type BastionSnapshot,

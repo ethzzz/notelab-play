@@ -17,7 +17,7 @@ import {
   startDispatch, tickSave, upgradeRoom,
   type DungeonSave, type OfflineResult, type Party, type PartyResult, type RoomKey,
 } from "@play/lib/dungeon"
-import { track } from "@notelab/shared/track"
+import { track } from "@shared/track"
 
 /** 倒计时：3:07 这种精确到秒的格式（fmtDuration 只到分，不够做倒计时） */
 function fmtLeft(sec: number): string {

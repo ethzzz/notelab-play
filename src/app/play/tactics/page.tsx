@@ -1,7 +1,7 @@
 "use client"
 // 《星棋弈阵》主游玩页（/play/tactics）
 // - 精简 6×4 星盘自走棋 Roguelike：抽卡买棋、三合一升星、羁绊激活、精英遗物三选一、10 关层层首领；
-// - 复用 @notelab/shared/gameSave（game_code="tactics"）实现云端/本地双轨存档；
+// - 复用 @shared/gameSave（game_code="tactics"）实现云端/本地双轨存档；
 // - 顶部留出 pt-14 避开 PlayShell 浮层「游戏中心 / 全屏」胶囊。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -29,7 +29,7 @@ import {
   X,
 } from "lucide-react"
 import { toast } from "sonner"
-import { track } from "@notelab/shared/track"
+import { track } from "@shared/track"
 import {
   BENCH_SIZE,
   BOARD_COLS,

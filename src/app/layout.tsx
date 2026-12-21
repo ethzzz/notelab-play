@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next"
 import { Toaster } from "sonner"
-import { ConfirmHost } from "@notelab/shared/ui/confirm"
-import TrackPageView from "@notelab/shared/ui/TrackPageView"
+import { ConfirmHost } from "@shared/ui/confirm"
+import TrackPageView from "@shared/ui/TrackPageView"
 import PlayShell from "@play/components/PlayShell"
 import "./globals.css"
 

@@ -1,15 +1,8 @@
 @import "tailwindcss";
 
-/* ⚠️ Tailwind v4 的自动探测从**本 CSS 所在目录**向上找源码，不显式声明就会漏扫
-   → 类名被当"未使用"裁掉（构建不报错但样式静默丢失）。
-   本文件在 apps/play/src/app/ 下，相对深度与主应用的 globals.css **不同**，别照抄：
-     ../      → apps/play/src
-     ../../   → apps/play        （本应用的 lib/ 与 components/ 在这里）
-     ../../../ → apps             （同仓其它应用，play 不该扫，但保持与主应用一致的口径）
-     ../../../packages → 仓根 packages
-   2026-10-11（阶段 2）：拆出应用时单独校准过这四个路径。 */
+/* ⚠️ Tailwind v4 的自动探测从本 CSS 所在目录向上找源码，显式声明扫仓库根目录，
+   覆盖 src/（含 src/shared/）、components/ 与 lib/，避免类名被误裁。 */
 @source "../..";
-@source "../../../packages";
 
 /* ⚠️ 2026-10-01：底色/字色必须与 home/src/styles/global.css 的 --bg/--text 完全一致（#f5f6fb / #161822）。
    主页（home）与 shell 两套 layout 是同一个 <body>，软导航 / ↔ /games 时两套 CSS chunk 会并存，

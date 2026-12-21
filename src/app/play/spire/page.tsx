@@ -17,8 +17,8 @@ import { loadSpireContent } from "@play/lib/spire-content"
 import { makePublishedMapProvider } from "@play/lib/spire-maps"
 import { setSpireAssets, spireAssetUrl, withBgImage, BG_HOME_SLOT } from "@play/lib/spire-assets"
 import { sfx, unlockSpireAudio, isSpireMuted, setSpireMuted, type SpireSfx } from "@play/lib/spire-audio"
-import { fetchMe } from "@notelab/shared/auth"
-import { track } from "@notelab/shared/track"
+import { fetchMe } from "@shared/auth"
+import { track } from "@shared/track"
 
 // ---------------- 跨幕进度显示 ----------------
 /** 综合进度（层数）→ 「第 N 幕 · 第 M 层」；兼容旧纪录（老值按第 1 幕层数读） */

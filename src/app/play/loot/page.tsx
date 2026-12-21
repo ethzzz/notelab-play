@@ -21,7 +21,7 @@ import {
 } from "@play/lib/loot-engine"
 import { paletteOf } from "@play/lib/loot-palette"
 import { loadLootSave, saveLootSave, type LootSave } from "@play/lib/loot-save"
-import { autoPageView, initTrack, track } from "@notelab/shared/track"
+import { autoPageView, initTrack, track } from "@shared/track"
 import { useBackdrop } from "@play/lib/use-backdrop"
 import {
   bagDims, bagUsage, canRescue, checkEntry, commitResult, doRescue, finalize, remainingSlots, searchNext, sellStash,

@@ -1,6 +1,6 @@
 // 摸金行动 · 存档读写
 // 复用 C 端现成的 gameSave 分流：登录态落 MySQL（/api/c/game/save?game=loot），游客态落 localStorage。
-import { loadGame, saveGame } from "@notelab/shared/gameSave"
+import { loadGame, saveGame } from "@shared/gameSave"
 
 export const LOOT_GAME_CODE = "loot"
 

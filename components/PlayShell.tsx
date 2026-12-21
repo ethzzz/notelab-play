@@ -12,7 +12,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { fetchMe, type CUser } from "@notelab/shared/auth"
+import { fetchMe, type CUser } from "@shared/auth"
 import { ArrowLeft, Maximize2, Minimize2 } from "lucide-react"
 
 const GLASS =

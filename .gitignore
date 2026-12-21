@@ -1,0 +1,26 @@
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+
+# AI 助手本地工作数据
+.workbuddy/
+.qoder/
+
+# Agent 产物落点兜底（可弃产物一律落工作区根 .agent/tmp/）
+.agent/
+*.tmp
+tmp-*
+tmp/
+*.bak-*
+*.orig
+*.rej
+*.local.*
+shots/
+screenshots/
+.chrome-cdp*
+cdp-profile/
+coverage/
+logs/

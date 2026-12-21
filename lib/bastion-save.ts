@@ -1,7 +1,7 @@
 // 《星港防线》双轨战绩存档
-// 复用 @notelab/shared/gameSave：登录态落 MySQL（c_game_save, game_code="bastion"），游客态落 localStorage（c_game_bastion）。
+// 复用 @shared/gameSave：登录态落 MySQL（c_game_save, game_code="bastion"），游客态落 localStorage（c_game_bastion）。
 
-import { loadGame, saveGame } from "@notelab/shared/gameSave"
+import { loadGame, saveGame } from "@shared/gameSave"
 import { GAME_CODE } from "./bastion-types"
 
 export interface BastionSave {

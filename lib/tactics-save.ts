@@ -1,6 +1,6 @@
 // 《星棋弈阵》双轨存档读写（登录态 MySQL c_game_save / 游客态 localStorage c_game_tactics）
 
-import { loadGame, saveGame } from "@notelab/shared/gameSave"
+import { loadGame, saveGame } from "@shared/gameSave"
 import { GAME_CODE } from "./tactics-types"
 
 export interface TacticsSave {
