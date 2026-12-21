@@ -1,16 +1,9 @@
 @import "tailwindcss";
+@import "./themes.css";
 
 /* ⚠️ Tailwind v4 的自动探测从本 CSS 所在目录向上找源码，显式声明扫仓库根目录，
-   覆盖 src/（含 src/shared/）、components/ 与 lib/，避免类名被误裁。 */
+   覆盖 src/（含 src/shared/ 与 src/features/games/）、components/ 与 lib/，避免类名被误裁。 */
 @source "../..";
-
-/* ⚠️ 2026-10-01：底色/字色必须与 home/src/styles/global.css 的 --bg/--text 完全一致（#f5f6fb / #161822）。
-   主页（home）与 shell 两套 layout 是同一个 <body>，软导航 / ↔ /games 时两套 CSS chunk 会并存，
-   只要值不同就会出现「从主页返回后整页继承色偏一档」。 */
-:root {
-  --background: #f5f6fb;
-  --foreground: #161822;
-}
 
 @layer base {
   html, body { height: 100%; }

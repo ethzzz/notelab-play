@@ -4,38 +4,40 @@
 
 ## 定位
 
-承载 NoteLab 全部 8 款 H5 / Roguelike / 跑团游戏的独立 Next.js App Router 应用（原位于 `notelab-c/apps/play`，2026-12-21 拆分为独立 Git 仓库）。
-游戏大厅（`/games`）与账号登录（`/login`）仍在 `notelab-c`（`:3010`），两者同域分前缀协作、共享 `notelab_c_session` Cookie。
+完全独立的 NoteLab 游戏站（Next.js App Router）：**游戏大厅 `/games` + 8 款游戏本体 `/play/*`**（原位于 `notelab-c`，2026-12-21 完整拆分为独立 Git 仓库）。
+`notelab-c`（`:3010`）不再包含任何游戏大厅或游戏页面，仅保留指向 `/games` 的跨应用原生入口；两端同域分前缀协作，通过共享 `notelab_c_session` Cookie + C 端统一登录页（`/login?next=...`）实现 SSO 单点登录。
 
 | 项 | 值 |
 |---|---|
 | 服务器目录 | `/root/Notelab/notelab-play` |
 | pm2 进程 | `notelab-play` |
 | 端口 | **127.0.0.1:3011** |
-| nginx 前缀 | `/play/`、`/play-static/`、`/spire/`、`/loot/`、`/bastion/`、`/tactics/`、`/vs/`、`/thunder/` |
+| nginx 前缀 | `/games`、`/play/`、`/play-static/`、`/spire/`、`/loot/`、`/bastion/`、`/tactics/`、`/vs/`、`/thunder/` |
 | GitHub | `git@github.com:ethzzz/notelab-play.git`（main） |
 | 静态资源隔离 | `next.config.ts` 强制设置 `assetPrefix: "/play-static"`（与 `notelab-c` 同域 Multi-Zones 必需） |
 
 ## 路由清单
 
-| 路径 | 游戏 | 备注 |
+| 路径 | 内容 | 备注 |
 |---|---|---|
-| `/play/spire` | 爬塔尖塔（三幕制） | 消费 B 端下发配置（`/api/c/spire/content`）与 `public/spire/` 素材 |
-| `/play/loot` | 摸金行动 | 消费 B 端下发配置（`/api/c/loot/content`）与 `public/loot/` 素材 |
-| `/play/bastion` | 星港防线（战术塔防） | 消费 `public/bastion/` WebP 素材，支持云端/本地双轨存档 |
-| `/play/tactics` | 星棋弈阵（自走棋肉鸽） | 消费 `public/tactics/` WebP 素材，支持云端/本地双轨存档 |
+| `/` | 跳转 `/games` | 本地开发或裸访问默认落大厅 |
+| `/games` | 游戏中心大厅 | 套 `GamesShell`（顶栏、主题切换、SSO 账号态、返回 NoteLab 入口），允许游客浏览 |
+| `/play/spire` | 爬塔尖塔（三幕制） | 套 `PlayShell` 全屏游戏台，消费 `/api/c/spire/content` 与 `public/spire/` |
+| `/play/loot` | 摸金行动 | 消费 `/api/c/loot/content` 与 `public/loot/` |
+| `/play/bastion` | 星港防线（战术塔防） | 消费 `public/bastion/` WebP 素材，云端/本地双轨存档 |
+| `/play/tactics` | 星棋弈阵（自走棋肉鸽） | 消费 `public/tactics/` WebP 素材，云端/本地双轨存档 |
 | `/play/dungeon` | 地牢领主 | 服务端校验与进度存档 |
 | `/play/trpg` `/play/trpg/play` | AI 跑团 | 剧本选择与流式跑团游玩 |
 | `/play/thunder` | 雷霆战机 | iframe 内嵌 `public/thunder/index.html` |
 | `/play/vs` | 吸血鬼幸存者 | iframe 内嵌 `public/vs/index.html` |
 
-## 内部共享层（`src/shared/`）
+## SSO 统一登录与内部共享层（`src/shared/`）
 
-拆仓后不再依赖外部 workspace 包，本仓所需的 C 端基础工具已内收至 `src/shared/`（路径别名 `@shared/*`）：
-- `api.ts` / `auth.ts` / `gameAccess.ts` / `gameSave.ts` / `track.ts`
-- `ui/`: `RequireAuth.tsx`、`TrackPageView.tsx`、`TypingText.tsx`、`modal.tsx`、`confirm.tsx`
-
-⚠️ **跨端跳登录页红线**：`/login` 位于 `notelab-c`，本应用没有 `/login` 路由，因此 `RequireAuth.tsx` 必须使用 `window.location.replace("/login")` 整页跳转，绝不能改用 `next/navigation` 的 `router.replace`。
+- 本仓所需的 C 端基础工具已内收至 `src/shared/`（路径别名 `@shared/*`），包含 `api`、`auth`、`gameAccess`、`gameSave`、`games`、`track`、`theme`、`themes`、`community` 与 `ui/` 组件。
+- **SSO 约定**：
+  - 认证完全复用 NoteLab C 端体系（同域 `notelab_c_session` Cookie + `/api/c/auth/*`），本仓不维护独立的登录页或账号库；
+  - 大厅 `/games` 允许游客浏览；按 B 端「游戏登录管理」动态开关控制需登录的游戏，未登录时由 `RequireAuth` / `useRequireAuth` 统一调用 `redirectToSsoLogin()` 整页跳往 `/login?next=<当前路径>`，登录完成后由 `notelab-c` 的 `/login` 自动回跳；
+  - ⚠️ **跨应用链接红线**：所有跳往 `notelab-c` 路由（`/`、`/login`、`/me`、`/community*`）的链接**必须使用原生 `<a>`**，绝不能用 Next `<Link>`（本仓没有这些路由，软导航会 404）。只有 `/games` ↔ `/play/*` 站内跳转可用 `<Link>`。
 
 ## 与后端 / B 端的跨仓契约
 

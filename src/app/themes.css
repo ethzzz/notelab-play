@@ -1,0 +1,128 @@
+/* 主站和社区共用。data-theme 控制深浅，data-palette 指定深色变体。 */
+:root, [data-theme], .theme-dark, .theme-light {
+  --background: var(--bg);
+  --foreground: var(--text);
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --r-xs: 4px;
+  --r-md: 8px;
+  --neon: var(--accent-ink);
+  --neon-veil: color-mix(in srgb, var(--neon) 35%, transparent);
+  --line-glow: linear-gradient(90deg, transparent, var(--neon) 22%, var(--tone-blue) 65%, transparent);
+  --hud: var(--neon-veil);
+  --grad: linear-gradient(135deg, var(--accent), var(--accent-2));
+  --accent-veil: color-mix(in srgb, var(--accent-ink) 13%, transparent);
+  --accent-soft: var(--accent-veil);
+  --accent-veil-2: color-mix(in srgb, var(--accent-2) 12%, transparent);
+}
+
+/* 石墨黑 */
+:root, .theme-dark {
+  color-scheme: dark;
+  --bg: #121316;
+  --bg-elev: #202228;
+  --sidebar-bg: #17181c;
+  --topbar-bg: #191a1f;
+  --surface: #1e2025;
+  --surface-hover: #282b32;
+  --field-bg: #15171b;
+  --sunken: rgb(0 0 0 / 22%);
+  --border: rgb(255 255 255 / 8%);
+  --border-strong: rgb(255 255 255 / 15%);
+  --text: #e8e9ed;
+  --text-soft: #b4b8c2;
+  --text-faint: #9298a5;
+  --accent: #326fd5;
+  --accent-2: #2655c4;
+  --accent-magenta: #a78bfa;
+  --accent-ink: #60a5fa;
+  --cta-fg: #fff;
+  --tone-cyan: #38bdf8;
+  --tone-blue: #60a5fa;
+  --tone-magenta: #a78bfa;
+  --tone-green: #34d399;
+  --shadow-sm: 0 2px 8px rgb(0 0 0 / 15%);
+  --shadow-md: 0 10px 30px rgb(0 0 0 / 24%);
+  --shadow-lg: 0 12px 36px rgb(0 0 0 / 38%);
+  --glow-a: rgb(96 165 250 / 4%);
+  --glow-b: rgb(129 140 248 / 3%);
+  --grid-line: rgb(255 255 255 / 1.6%);
+  --scroll-thumb: rgb(180 184 194 / 25%);
+}
+
+[data-palette="ocean"] {
+  --bg: #0f1420;
+  --bg-elev: #192337;
+  --sidebar-bg: #141b2a;
+  --topbar-bg: #151e2e;
+  --surface: #1a2233;
+  --surface-hover: #232e43;
+  --field-bg: #101726;
+  --text: #edf4fc;
+  --text-soft: #c4d0e1;
+  --text-faint: #99acc6;
+  --accent: #0378b5;
+  --accent-2: #1d4ed8;
+  --accent-ink: #38bdf8;
+  --glow-a: rgb(14 165 233 / 11%);
+  --glow-b: rgb(99 102 241 / 8%);
+  --grid-line: rgb(148 163 184 / 4%);
+}
+
+[data-palette="violet"] {
+  --bg: #12101c;
+  --bg-elev: #241f35;
+  --sidebar-bg: #191625;
+  --topbar-bg: #1d192c;
+  --surface: #211d30;
+  --surface-hover: #302842;
+  --field-bg: #171421;
+  --text: #eeeaf8;
+  --text-soft: #c7bfdb;
+  --text-faint: #a69bbf;
+  --accent: #8250d6;
+  --accent-2: #6136ba;
+  --accent-ink: #bc9cff;
+  --glow-a: rgb(139 92 246 / 10%);
+  --glow-b: rgb(192 132 252 / 6%);
+  --grid-line: rgb(182 155 240 / 3%);
+}
+
+[data-theme="light"], .theme-light {
+  --topbar-bg: rgba(255,255,255,.94);
+  --field-bg: #fff;
+  color-scheme: light;
+  --bg: #eef2f7;
+  --bg-elev: #ffffff;
+  --surface: rgba(255, 255, 255, 0.94);
+  --surface-hover: #ffffff;
+  --sunken: rgba(15, 23, 42, 0.055);
+  --sidebar-bg: rgba(255, 255, 255, 0.92);
+  --border: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text: #0f172a;
+  --text-soft: #334155;
+  --text-faint: #475569;
+  --accent: #0284c7;
+  --accent-2: #1d4ed8;
+  --accent-magenta: #7c3aed;
+  --accent-ink: #0369a1;
+  --accent-veil: rgba(2, 132, 199, 0.1);
+  --accent-veil-2: rgba(37, 99, 235, 0.07);
+  --grad: linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%);
+  --cta-fg: #ffffff;
+  --neon: #0284c7;
+  --neon-veil: rgba(2, 132, 199, 0.38);
+  --line-glow: linear-gradient(90deg, transparent, #0284c7 22%, #2563eb 65%, rgba(124, 58, 237, 0.35) 86%, transparent);
+  --hud: rgba(2, 132, 199, 0.45);
+  --tone-cyan: #0284c7;
+  --tone-blue: #2563eb;
+  --tone-magenta: #7c3aed;
+  --tone-green: #059669;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.07);
+  --shadow-lg: 0 12px 34px rgba(15, 23, 42, 0.11), 0 0 24px rgba(2, 132, 199, 0.12);
+  --glow-a: rgba(2, 132, 199, 0.12);
+  --glow-b: rgba(37, 99, 235, 0.08);
+  --grid-line: rgba(15, 23, 42, 0.055);
+  --scroll-thumb: rgba(15, 23, 42, 0.24);
+}

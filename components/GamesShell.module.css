@@ -1,0 +1,29 @@
+.shell {
+  background-color: var(--background);
+  color: var(--text);
+}
+
+.ambient {
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -10%, var(--glow-a), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 82% 100%, var(--glow-b), transparent 60%);
+}
+
+.grid {
+  --line: var(--grid-line);
+  background-image:
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 60px 60px;
+  mask-image: radial-gradient(86rem 60rem at 50% 0%, #000 18%, transparent 82%);
+}
+
+.header {
+  background-color: var(--topbar-bg);
+}
+
+.mobileNav {
+  background-color: var(--topbar-bg);
+  border-color: light-dark(rgba(12, 74, 110, 0.1), rgba(255, 255, 255, 0.1));
+  color: light-dark(#475569, #828a99);
+}

@@ -1,0 +1,558 @@
+/* 游戏中心大厅专属样式：全量消费 themes.css CSS 变量，天然适配石墨黑 / 深海蓝 / 暗紫 / 浅色 4 套主题 */
+
+.heroGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+@media (min-width: 960px) {
+  .heroGrid {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: stretch;
+  }
+}
+
+.heroPanel {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-md);
+}
+
+.heroPanel::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--line-glow);
+  pointer-events: none;
+}
+
+.heroAmbient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(420px 180px at 8% 0%, color-mix(in srgb, var(--accent-ink) 12%, transparent), transparent 72%),
+    radial-gradient(360px 180px at 96% 100%, color-mix(in srgb, var(--accent-magenta) 10%, transparent), transparent 74%);
+}
+
+.resumeCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--game-accent, var(--accent-ink)) 32%, var(--border));
+  background:
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--game-accent, var(--accent-ink)) 11%, var(--surface)) 0%,
+      var(--surface) 58%
+    );
+  box-shadow: var(--shadow-md);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.resumeCard::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--game-accent, var(--accent-ink)),
+    var(--game-accent-alt, var(--accent-2)) 62%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.statPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--sunken);
+  padding: 0.2rem 0.55rem;
+  font-size: 11.5px;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+  .statPill {
+    gap: 0.375rem;
+    padding: 0.25rem 0.65rem;
+    font-size: 12px;
+  }
+}
+
+/* ==================== 筛选与排序工具栏 ==================== */
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 0.55rem 0.625rem;
+  box-shadow: var(--shadow-sm);
+}
+
+@media (min-width: 1024px) {
+  .toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.625rem 0.75rem;
+  }
+}
+
+/* 移动端分类单行横向滚动条（不折成两行占高度，隐藏滚动条保持 App 质感） */
+.catScroll {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-bottom: 1px;
+}
+
+.catScroll::-webkit-scrollbar {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .catScroll {
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 0.25rem;
+  }
+}
+
+.catBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  padding: 0.375rem 0.72rem;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-soft);
+  background: transparent;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+@media (min-width: 1024px) {
+  .catBtn {
+    min-height: 34px;
+    font-size: 13px;
+    padding: 0.375rem 0.75rem;
+  }
+}
+
+.catBtn:hover {
+  background: var(--sunken);
+  color: var(--text);
+}
+
+.catBtnActive {
+  background: var(--accent-veil);
+  border-color: color-mix(in srgb, var(--accent-ink) 38%, transparent);
+  color: var(--accent-ink);
+}
+
+.catCount {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.searchWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+@media (min-width: 1024px) {
+  .searchWrap {
+    min-width: 180px;
+    max-width: 260px;
+  }
+}
+
+.searchInput {
+  width: 100%;
+  min-height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  color: var(--text);
+  padding: 0.42rem 2rem 0.42rem 2rem;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+@media (min-width: 1024px) {
+  .searchInput {
+    min-height: 34px;
+    padding: 0.4rem 2rem 0.4rem 2rem;
+  }
+}
+
+.searchInput::placeholder {
+  color: var(--text-faint);
+}
+
+.searchInput:focus {
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-ink) 16%, transparent);
+}
+
+.sortSelect {
+  min-height: 38px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  color: var(--text-soft);
+  padding: 0.42rem 0.65rem;
+  font-size: 12.5px;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+@media (min-width: 1024px) {
+  .sortSelect {
+    min-height: 34px;
+    padding: 0.4rem 0.65rem;
+  }
+}
+
+.sortSelect:focus {
+  border-color: var(--accent-ink);
+}
+
+/* ==================== 游戏终端卡片 ==================== */
+
+/* 根据当前明暗主题自动选取高对比度氛围色（内层 .theme-* 优先覆盖外层 [data-theme]） */
+.accentScope {
+  --game-accent: var(--game-accent-light, var(--accent-ink));
+}
+
+:global([data-theme="dark"]) .accentScope {
+  --game-accent: var(--game-accent-dark, var(--game-accent-light, var(--accent-ink)));
+}
+
+:global([data-theme="light"]) .accentScope {
+  --game-accent: var(--game-accent-light, var(--accent-ink));
+}
+
+:global(.theme-dark) .accentScope {
+  --game-accent: var(--game-accent-dark, var(--game-accent-light, var(--accent-ink)));
+}
+
+:global(.theme-light) .accentScope {
+  --game-accent: var(--game-accent-light, var(--accent-ink));
+}
+
+.gameCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.2s cubic-bezier(0.22, 0.61, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.gameCard::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--game-accent, var(--accent-ink)),
+    var(--game-accent-alt, var(--accent-2)) 60%,
+    transparent
+  );
+  opacity: 0.72;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+@media (hover: hover) {
+  .gameCard:hover {
+    transform: translateY(-3px);
+    background: var(--surface-hover);
+    border-color: color-mix(in srgb, var(--game-accent, var(--accent-ink)) 55%, var(--border-strong));
+    box-shadow:
+      var(--shadow-lg),
+      0 0 22px color-mix(in srgb, var(--game-accent, var(--accent-ink)) 14%, transparent);
+  }
+
+  .gameCard:hover::before {
+    opacity: 1;
+  }
+
+  .gameCard:hover .gameIconBox {
+    transform: scale(1.06);
+  }
+}
+
+.gameCard:active {
+  border-color: color-mix(in srgb, var(--game-accent, var(--accent-ink)) 50%, var(--border-strong));
+}
+
+.gameIconBox {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--game-accent, var(--accent-ink)) 28%, var(--border));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--game-accent, var(--accent-ink)) 18%, var(--bg-elev)),
+    color-mix(in srgb, var(--game-accent-alt, var(--accent-2)) 10%, var(--sunken))
+  );
+  font-size: 1.45rem;
+  line-height: 1;
+  transition: transform 0.2s ease;
+}
+
+@media (min-width: 640px) {
+  .gameIconBox {
+    width: 3.15rem;
+    height: 3.15rem;
+    border-radius: 12px;
+    font-size: 1.65rem;
+  }
+}
+
+/* 移动端增大触控热区到 36×36px，桌面端回归精致 32×32px */
+.actionIconBtn {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+  color: var(--text-faint);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+@media (min-width: 640px) {
+  .actionIconBtn {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 8px;
+  }
+}
+
+.actionIconBtn:hover {
+  border-color: color-mix(in srgb, var(--accent-ink) 45%, var(--border-strong));
+  background: var(--accent-veil);
+  color: var(--accent-ink);
+}
+
+.actionIconBtn:active {
+  transform: scale(0.94);
+}
+
+.favActive {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.favActive:hover {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.22);
+}
+
+.metricTray {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--sunken);
+  padding: 0.48rem 0.65rem;
+}
+
+@media (min-width: 640px) {
+  .metricTray {
+    padding: 0.55rem 0.7rem;
+  }
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--sunken);
+  padding: 0.14rem 0.44rem;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.badgeEmerald {
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--tone-green);
+}
+
+.badgeAmber {
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+}
+
+:global([data-theme="dark"]) .badgeAmber,
+:global(.theme-dark) .badgeAmber {
+  color: #fbbf24;
+}
+
+.badgeSky {
+  border: 1px solid color-mix(in srgb, var(--accent-ink) 35%, transparent);
+  background: var(--accent-veil);
+  color: var(--accent-ink);
+}
+
+/* ==================== 主题自适应详情弹窗（移动端底部抽屉 / 桌面端居中） ==================== */
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+@media (min-width: 640px) {
+  .modalBackdrop {
+    align-items: center;
+    padding: 1rem;
+  }
+}
+
+.modalSheet {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  max-height: 86dvh;
+  overflow-y: auto;
+  border-radius: 20px 20px 0 0;
+  border: 1px solid var(--border-strong);
+  border-bottom: none;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .modalSheet {
+    max-width: 32rem;
+    max-height: 85vh;
+    border-radius: 16px;
+    border-bottom: 1px solid var(--border-strong);
+    padding-bottom: 1.5rem;
+  }
+}
+
+.modalSheet::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2.5px;
+  background: linear-gradient(
+    90deg,
+    var(--game-accent, var(--accent-ink)),
+    var(--game-accent-alt, var(--accent-2)) 65%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.sheetHandle {
+  width: 2.5rem;
+  height: 0.25rem;
+  margin: 0 auto 0.75rem;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+@media (min-width: 640px) {
+  .sheetHandle {
+    display: none;
+  }
+}
+
+/* ==================== 社区热议条 ==================== */
+
+.communityCard {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.postRow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--sunken);
+  padding: 0.65rem 0.8rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+@media (min-width: 640px) {
+  .postRow {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+  }
+}
+
+.postRow:hover {
+  border-color: color-mix(in srgb, var(--accent-ink) 35%, var(--border));
+  background: var(--surface-hover);
+}
