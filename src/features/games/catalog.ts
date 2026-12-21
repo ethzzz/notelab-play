@@ -141,6 +141,17 @@ export const GAME_PROFILES: Record<string, GameLobbyProfile> = {
     accentDark: "#c084fc",
     accentAlt: "#3b82f6",
   },
+  skydrift: {
+    category: "action",
+    saveMode: "hybrid",
+    sessionHint: "2–5 分钟",
+    highlights: ["3D 实时光影", "三境天色", "氮气冲刺"],
+    guide: "驾驭三架流线金属翼艇飞越动态云海，连续穿过浮空星环积累连击倍率与氮气能量，收集星辉光晶并躲避磁能浮标。释放星轨冲刺期间可霸体撞碎障碍！航程推进会依次切换晨曦金海、碧空流云与紫霞暮光。",
+    controls: "键盘 WASD / 方向键操控飞行，Space / Shift 释放氮气冲刺；移动端支持单指直接滑动跟随操控并点按「冲刺」按钮。",
+    accent: "#0284c7",
+    accentDark: "#38bdf8",
+    accentAlt: "#f97316",
+  },
 }
 
 const FALLBACK_PROFILE: GameLobbyProfile = {

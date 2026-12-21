@@ -49,6 +49,10 @@ export const GAMES: GameMeta[] = [
     code: "tactics", name: "星棋弈阵", emoji: "♟️", tag: "自走棋 · 羁绊肉鸽",
     desc: "在精简星盘上抽卡买棋、三合一升星、激活 4 大羁绊并挑选星辉遗物，迎战深渊领主。",
   },
+  {
+    code: "skydrift", name: "星海巡航", emoji: "🛸", tag: "3D 竞速 · 云端滑翔",
+    desc: "驾驭流线金属翼艇飞越晨曦云海，连环穿过浮空星门、释放氮气冲刺，挑战三境极限航程。",
+  },
 ]
 
 /** 游玩地址。⚠️ `/play/*` 由 apps/play 那个 Next 进程处理（Multi-Zones），跳转会整页导航 */

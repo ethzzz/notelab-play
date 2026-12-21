@@ -24,6 +24,7 @@ const LS_THUNDER_STATS = "thunder-stats-v1"
 const LS_LOOT_LOCAL = "c_game_loot"
 const LS_BASTION_LOCAL = "c_game_bastion"
 const LS_TACTICS_LOCAL = "c_game_tactics"
+const LS_SKYDRIFT_LOCAL = "c_game_skydrift"
 const LS_DUNGEON_LOCAL = "c_dungeon_save_v1"
 
 const SPIRE_MAX_FLOOR = 16
@@ -358,6 +359,40 @@ function parseTacticsData(raw: any, updatedAtMs: number, isCloud: boolean): Game
   }
 }
 
+function parseSkyDriftData(raw: any, updatedAtMs: number, isCloud: boolean): GameProgress {
+  const obj = typeof raw === "string"
+    ? (() => { try { return JSON.parse(raw) } catch { return null } })()
+    : raw
+  if (!obj || typeof obj !== "object") {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  const runs = safeNum(obj.runs)
+  const bestScore = safeNum(obj.bestScore)
+  const bestDist = safeNum(obj.bestDist)
+  const bestCombo = safeNum(obj.bestCombo)
+  const totalRings = safeNum(obj.totalRings)
+  const ts = Math.max(updatedAtMs, safeNum(obj.updatedAt))
+  if (runs <= 0 && bestScore <= 0 && bestDist <= 0) {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  return {
+    hasProgress: true,
+    metrics: [
+      { label: "最高分", value: fmtInt(bestScore) },
+      { label: "最远航程", value: `${fmtInt(bestDist)}m` },
+      { label: "最高连击", value: `×${Math.max(1, bestCombo)}` },
+    ],
+    badge: bestDist >= 1300
+      ? { text: "三境巡航者", tone: "amber" }
+      : isCloud
+        ? { text: "云端已同步", tone: "sky" }
+        : undefined,
+    lastPlayedAt: ts,
+    sourceLabel: isCloud ? "云端存档" : "游客本地档",
+    resumeHint: `最佳 ${fmtInt(bestScore)} 分 · 最远 ${fmtInt(bestDist)}m · 累计穿环 ${fmtInt(totalRings)}`,
+  }
+}
+
 function parseDungeonData(
   raw: any,
   offlineSec: number,
@@ -514,6 +549,8 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.bastion = parseBastionData(localBastion, 0, false)
     const localTactics = readJson(LS_TACTICS_LOCAL)
     progress.tactics = parseTacticsData(localTactics, 0, false)
+    const localSky = readJson(LS_SKYDRIFT_LOCAL)
+    progress.skydrift = parseSkyDriftData(localSky, 0, false)
     const localDungeon = readJson(LS_DUNGEON_LOCAL)
     progress.dungeon = parseDungeonData(localDungeon, 0, 0, 0, false)
     progress.trpg = { hasProgress: false, metrics: [], lastPlayedAt: 0 }
@@ -539,13 +576,14 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
 
   progress.trpg = parseTrpgPlays(trpgRes?.plays ?? [])
 
-  // 按需补拉 loot / bastion / tactics / dungeon 详情（无云端记录时不发冗余请求）
+  // 按需补拉 loot / bastion / tactics / skydrift / dungeon 详情（无云端记录时不发冗余请求）
   const hasCloudLoot = savesMap.has("loot")
   const hasCloudBastion = savesMap.has("bastion")
   const hasCloudTactics = savesMap.has("tactics")
+  const hasCloudSky = savesMap.has("skydrift")
   const hasCloudDungeon = savesMap.has("dungeon")
 
-  const [lootRes, bastionRes, tacticsRes, dungeonRes] = await Promise.all([
+  const [lootRes, bastionRes, tacticsRes, skyRes, dungeonRes] = await Promise.all([
     hasCloudLoot
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=loot").catch(() => null)
       : Promise.resolve(null),
@@ -554,6 +592,9 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
       : Promise.resolve(null),
     hasCloudTactics
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=tactics").catch(() => null)
+      : Promise.resolve(null),
+    hasCloudSky
+      ? apiJson<{ data?: string | object }>("/api/c/game/save?game=skydrift").catch(() => null)
       : Promise.resolve(null),
     hasCloudDungeon
       ? apiJson<{ data?: unknown; offlineSec?: number; lastSeenAt?: number; serverNow?: number }>("/api/c/dungeon/save").catch(() => null)
@@ -576,6 +617,12 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.tactics = parseTacticsData(tacticsRes?.data, savesMap.get("tactics") ?? 0, true)
   } else {
     progress.tactics = parseTacticsData(readJson(LS_TACTICS_LOCAL), 0, false)
+  }
+
+  if (hasCloudSky) {
+    progress.skydrift = parseSkyDriftData(skyRes?.data, savesMap.get("skydrift") ?? 0, true)
+  } else {
+    progress.skydrift = parseSkyDriftData(readJson(LS_SKYDRIFT_LOCAL), 0, false)
   }
 
   if (hasCloudDungeon) {
