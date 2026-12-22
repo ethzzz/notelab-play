@@ -492,7 +492,7 @@ export function createSkyDome() {
     uZenith: { value: new THREE.Color("#2563a6") },
     uHorizon: { value: new THREE.Color("#f8c9a8") },
     uSunColor: { value: new THREE.Color("#fff4d6") },
-    uSunDir: { value: new THREE.Vector3(0.18, 0.22, -1).normalize() },
+    uSunDir: { value: new THREE.Vector3(0.42, 0.34, -1).normalize() },
     uTime: { value: 0 },
     uStarAlpha: { value: 0 },
   }
@@ -871,9 +871,9 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
   // ==================== 2. 机背脊背整流罩 + 散热百叶 + 刀片天线 ====================
   const spineShape = new THREE.Shape()
   spineShape.moveTo(0.55, 0.02)
-  spineShape.bezierCurveTo(-0.05, 0.28, -1.05, 0.26, -1.85, 0.08)
-  spineShape.lineTo(-1.88, -0.05)
-  spineShape.lineTo(0.55, -0.05)
+  spineShape.bezierCurveTo(-0.08, 0.28, -1.08, 0.25, -1.98, -0.02)
+  spineShape.lineTo(-2.06, -0.06)
+  spineShape.lineTo(0.55, -0.06)
   spineShape.closePath()
   const spineGeo = new THREE.ExtrudeGeometry(spineShape, {
     depth: 0.14,
@@ -1054,21 +1054,13 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
   })
   wingGeo.rotateX(-Math.PI / 2)
 
-  // 翼面后缘可动副翼/襟翼控制面
-  const flapShape = new THREE.Shape()
-  flapShape.moveTo(0.95, 0.12)
-  flapShape.lineTo(2.38, -0.1)
-  flapShape.lineTo(2.32, -0.28)
-  flapShape.lineTo(0.95, -0.14)
-  flapShape.closePath()
-  const flapGeo = new THREE.ExtrudeGeometry(flapShape, {
-    depth: 0.036,
-    bevelEnabled: true,
-    bevelThickness: 0.012,
-    bevelSize: 0.012,
-    bevelSegments: 2,
-  })
-  flapGeo.rotateX(-Math.PI / 2)
+  // 翼面后缘可动副翼/襟翼控制面（按各机型实际后缘曲率贴合，避免外探穿模）
+  const flapStartX = isSolaris ? 1.38 : 1.24
+  const flapEndX = isSolaris ? 2.86 : isAstral ? 2.58 : 2.66
+  const flapStartZ = isSolaris ? 0.78 : isAstral ? 0.56 : 0.72
+  const flapEndZ = isSolaris ? 0.88 : isAstral ? 0.88 : 0.94
+  const flapLen = Math.hypot(flapEndX - flapStartX, flapEndZ - flapStartZ)
+  const flapAngle = Math.atan2(flapEndZ - flapStartZ, flapEndX - flapStartX)
 
   // 翼梢融合式弯折小翼（Winglet）
   const wingletShape = new THREE.Shape()
@@ -1106,30 +1098,35 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
     fillet.position.set(side * 0.62, 0.0, 0.06)
     root.add(fillet)
 
-    // 前缘亮银防冰饰条（顺沿后掠翼前缘向后斜掠）
-    const leadBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, isSolaris ? 2.15 : 1.95, 6, 10), chromeMat)
+    // 外翼前缘亮银防冰饰条（从短舱外侧起点顺沿后掠前缘）
+    const leadLen = isSolaris ? 1.75 : isAstral ? 1.55 : 1.62
+    const leadBar = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, leadLen, 6, 10), chromeMat)
     leadBar.rotation.z = Math.PI / 2
-    leadBar.rotation.y = -side * (isSolaris ? 0.44 : isAstral ? 0.5 : 0.46)
-    leadBar.position.set(side * 1.68, -0.01, -0.18)
+    leadBar.rotation.y = -side * (isSolaris ? 0.44 : isAstral ? 0.58 : 0.48)
+    leadBar.position.set(side * (isSolaris ? 2.18 : isAstral ? 2.04 : 2.06), -0.01, isSolaris ? 0.02 : isAstral ? 0.14 : 0.08)
     root.add(leadBar)
 
-    // 翼面发光能量饰条（顺沿机翼后掠角）
-    const strip = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, isSolaris ? 1.95 : 1.72, 6, 10), glowMat)
+    // 翼面发光能量饰条（贴齐机翼上表面 +0.073，清晰醒目不埋面）
+    const strip = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, isSolaris ? 1.65 : 1.58, 6, 10), glowMat)
     strip.rotation.z = Math.PI / 2
-    strip.rotation.y = -side * (isSolaris ? 0.4 : isAstral ? 0.48 : 0.44)
-    strip.position.set(side * 1.56, 0.058, 0.24)
+    strip.rotation.y = -side * (isSolaris ? 0.42 : isAstral ? 0.52 : 0.45)
+    strip.position.set(side * (isSolaris ? 1.98 : 1.72), 0.078, isSolaris ? 0.34 : 0.32)
     root.add(strip)
 
-    // 后缘深色副翼控制面 + 2 组作动筒整流罩
-    const flap = new THREE.Mesh(flapGeo, darkMetalMat)
-    flap.scale.x = side
-    flap.position.set(0, -0.025, 0.72)
+    // 贴合后缘的深色副翼控制面 + 2 组翼下作动筒整流罩
+    const flapMidX = (flapStartX + flapEndX) * 0.5
+    const flapMidZ = (flapStartZ + flapEndZ) * 0.5
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(flapLen, 0.042, 0.16), darkMetalMat)
+    flap.position.set(side * flapMidX, 0.044, flapMidZ)
+    flap.rotation.y = -side * flapAngle
     root.add(flap)
 
-    for (const ax of [1.22, 1.96]) {
-      const fairing = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.28, 6, 8), gunmetalMat)
+    for (const frac of [0.28, 0.72]) {
+      const fx = THREE.MathUtils.lerp(flapStartX, flapEndX, frac)
+      const fz = THREE.MathUtils.lerp(flapStartZ, flapEndZ, frac)
+      const fairing = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.22, 6, 8), gunmetalMat)
       fairing.rotation.x = Math.PI / 2
-      fairing.position.set(side * ax, -0.085, 0.76 + (ax - 1.2) * 0.14)
+      fairing.position.set(side * fx, -0.095, fz)
       root.add(fairing)
     }
 
@@ -1166,10 +1163,10 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
 
     // === 机型专属翼下挂件/强化结构 ===
     if (isSolaris) {
-      // 炽阳号：翼面金色太阳能散热肋片
-      for (const ribX of [1.2, 1.65, 2.1]) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.032, 0.95), accentMat)
-        rib.position.set(side * ribX, 0.068, 0.15 + (ribX - 1.2) * 0.25)
+      // 炽阳号：翼面金色太阳能散热肋片（贴齐上表面）
+      for (const ribX of [1.45, 1.92, 2.38]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.03, 0.88), accentMat)
+        rib.position.set(side * ribX, 0.086, 0.2 + (ribX - 1.45) * 0.22)
         root.add(rib)
       }
     } else if (!isAstral) {
@@ -1220,15 +1217,15 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
     root.add(finTip)
   }
 
-  // 幻紫号专属：悬浮青色新月能量稳定环（环绕尾部脊背，极具辨识度！）
+  // 幻紫号专属：悬浮青色新月能量稳定环（外扩至短舱外侧与尾翼后方，优雅框住双推引擎不穿模！）
   let tailHalo: THREE.Mesh | undefined
   if (isAstral) {
     tailHalo = new THREE.Mesh(
-      new THREE.TorusGeometry(1.18, 0.038, 12, 42, Math.PI * 1.18),
+      new THREE.TorusGeometry(1.56, 0.038, 12, 48, Math.PI * 0.96),
       glowMat,
     )
-    tailHalo.position.set(0, 0.16, 1.56)
-    tailHalo.rotation.z = -Math.PI * 0.09
+    tailHalo.position.set(0, 0.14, 1.96)
+    tailHalo.rotation.z = Math.PI * 0.02
     root.add(tailHalo)
   }
 
@@ -1926,27 +1923,43 @@ export function createFloatingIslandMesh(tex: SkyTextures, scale = 1, seed = 1) 
   beaconHalo.scale.set(2.4, 2.4, 1)
   group.add(beaconHalo)
 
-  // 5. 垂挂流瀑（半透明发光水幕弧带）
+  // 5. 垂挂流瀑（半透明发光水幕弧带 + 底部雾气云团柔化收口）
   const wfAngle = seed * 1.7
+  const wfX = Math.cos(wfAngle)
+  const wfZ = Math.sin(wfAngle)
   const wfCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(Math.cos(wfAngle) * 3.1, 0.85, Math.sin(wfAngle) * 3.1),
-    new THREE.Vector3(Math.cos(wfAngle) * 4.25, -0.15, Math.sin(wfAngle) * 4.25),
-    new THREE.Vector3(Math.cos(wfAngle) * 4.42, -3.4, Math.sin(wfAngle) * 4.42),
-    new THREE.Vector3(Math.cos(wfAngle) * 4.35, -7.8, Math.sin(wfAngle) * 4.35),
+    new THREE.Vector3(wfX * 3.1, 0.85, wfZ * 3.1),
+    new THREE.Vector3(wfX * 4.22, -0.15, wfZ * 4.22),
+    new THREE.Vector3(wfX * 4.38, -2.6, wfZ * 4.38),
+    new THREE.Vector3(wfX * 4.32, -5.1, wfZ * 4.32),
   ])
-  const wfGeo = new THREE.TubeGeometry(wfCurve, 14, 0.24, 8, false)
-  wfGeo.scale(1, 1, 1)
+  const wfGeo = new THREE.TubeGeometry(wfCurve, 12, 0.22, 8, false)
   const waterfall = new THREE.Mesh(
     wfGeo,
     new THREE.MeshBasicMaterial({
       color: "#bae6fd",
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.36,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   )
   group.add(waterfall)
+  for (let m = 0; m < 2; m++) {
+    const mist = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: tex.cloudPuff,
+        color: "#e0f2fe",
+        transparent: true,
+        opacity: 0.56 - m * 0.16,
+        depthWrite: false,
+      }),
+    )
+    mist.position.set(wfX * (4.3 + m * 0.25), -5.0 - m * 0.7, wfZ * (4.3 + m * 0.25))
+    const ms = 2.6 + m * 1.5
+    mist.scale.set(ms * 1.15, ms * 0.78, 1)
+    group.add(mist)
+  }
 
   // 6. 环绕浮岛的 3 颗卫星碎浮石
   const satellites: THREE.Mesh[] = []

@@ -695,7 +695,7 @@ export class SkyDriftEngine {
       fan.rotation.z += dt * spinRate
     }
     if (this.glider.tailHalo) {
-      this.glider.tailHalo.rotation.z = -Math.PI * 0.09 + Math.sin(this.time * 2.2) * 0.08
+      this.glider.tailHalo.rotation.z = Math.PI * 0.02 + Math.sin(this.time * 2.2) * 0.045
     }
 
     const pulse = 0.65 + 0.35 * Math.sin(this.time * 8.5)
