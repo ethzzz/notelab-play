@@ -6,6 +6,8 @@ const MIN_GAIN = 0.0001
 
 let ctx: AudioContext | null = null
 let mutedCache: boolean | null = null
+let lastLaserAt = 0
+let lastHitAt = 0
 
 function getCtx(): AudioContext | null {
   if (typeof window === "undefined" || isSkyMuted()) return null
@@ -47,7 +49,7 @@ function tone(freq: number, endFreq: number, dur: number, vol: number, type: Osc
     osc.frequency.setValueAtTime(Math.max(40, freq), t0)
     osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), t1)
     gain.gain.setValueAtTime(MIN_GAIN, t0)
-    gain.gain.linearRampToValueAtTime(Math.max(MIN_GAIN, vol), t0 + 0.015)
+    gain.gain.linearRampToValueAtTime(Math.max(MIN_GAIN, vol), t0 + 0.012)
     gain.gain.exponentialRampToValueAtTime(MIN_GAIN, t1)
     osc.connect(gain)
     gain.connect(c.destination)
@@ -56,30 +58,96 @@ function tone(freq: number, endFreq: number, dur: number, vol: number, type: Osc
   } catch { /* ignore */ }
 }
 
+/** 自动射击主炮（带节流避免高频刺耳） */
+export function sfxLaser(weapon: "pulse" | "spread" | "rail"): void {
+  const now = performance.now()
+  if (now - lastLaserAt < 85) return
+  lastLaserAt = now
+  if (weapon === "pulse") {
+    tone(780, 260, 0.065, 0.024, "triangle", 0)
+  } else if (weapon === "spread") {
+    tone(560, 210, 0.075, 0.026, "sawtooth", 0)
+  } else {
+    tone(1120, 420, 0.09, 0.024, "sine", 0)
+  }
+}
+
+/** 命中敌机或 BOSS 装甲（清脆金属反馈） */
+export function sfxEnemyHit(): void {
+  const now = performance.now()
+  if (now - lastHitAt < 60) return
+  lastHitAt = now
+  tone(320, 140, 0.045, 0.022, "square", 0)
+}
+
+/** 击毁敌机 */
+export function sfxEnemyExplode(heavy = false): void {
+  if (heavy) {
+    tone(190, 52, 0.26, 0.085, "sawtooth", 0)
+    tone(360, 95, 0.18, 0.055, "triangle", 0.03)
+  } else {
+    tone(280, 75, 0.14, 0.06, "sawtooth", 0)
+    tone(520, 160, 0.09, 0.035, "triangle", 0.02)
+  }
+}
+
+/** BOSS 来袭警报 */
+export function sfxBossWarning(): void {
+  tone(520, 260, 0.24, 0.075, "sawtooth", 0)
+  tone(520, 260, 0.24, 0.075, "sawtooth", 0.34)
+  tone(660, 220, 0.32, 0.08, "sawtooth", 0.68)
+}
+
+/** BOSS 战舰爆炸胜利音 */
+export function sfxBossExplode(): void {
+  tone(160, 42, 0.55, 0.12, "sawtooth", 0)
+  tone(220, 55, 0.48, 0.1, "sawtooth", 0.14)
+  tone(330, 660, 0.24, 0.08, "triangle", 0.42)
+  tone(494, 988, 0.36, 0.085, "sine", 0.56)
+}
+
+/** 拾取火力/武器/护盾补给 */
+export function sfxPowerup(): void {
+  tone(523, 784, 0.1, 0.065, "triangle", 0)
+  tone(784, 1175, 0.14, 0.065, "sine", 0.06)
+  tone(1046, 1568, 0.18, 0.055, "sine", 0.12)
+}
+
+/** 释放 EMP 清屏星爆大招 */
+export function sfxEmpBomb(): void {
+  tone(120, 920, 0.22, 0.11, "sawtooth", 0)
+  tone(880, 72, 0.58, 0.12, "triangle", 0.12)
+  tone(240, 48, 0.62, 0.1, "sawtooth", 0.16)
+}
+
 /** 穿过星环（音高随连击倍率阶梯上升） */
 export function sfxRing(combo: number): void {
   const shift = Math.min(7, Math.max(0, combo - 1))
   const semitone = Math.pow(2, shift / 12)
-  tone(440 * semitone, 660 * semitone, 0.14, 0.075, "triangle", 0)
-  tone(880 * semitone, 1175 * semitone, 0.24, 0.06, "sine", 0.04)
+  tone(440 * semitone, 660 * semitone, 0.14, 0.065, "triangle", 0)
+  tone(880 * semitone, 1175 * semitone, 0.22, 0.05, "sine", 0.04)
 }
 
 /** 拾取星辉光晶 */
 export function sfxCrystal(): void {
-  tone(784, 1174, 0.12, 0.055, "sine", 0)
-  tone(1046, 1568, 0.16, 0.04, "triangle", 0.03)
+  tone(784, 1174, 0.1, 0.045, "sine", 0)
+  tone(1046, 1568, 0.14, 0.032, "triangle", 0.03)
+}
+
+/** 擦弹微音 */
+export function sfxGraze(): void {
+  tone(1320, 1760, 0.045, 0.02, "sine", 0)
 }
 
 /** 开启星轨氮气冲刺 */
 export function sfxBoost(): void {
-  tone(180, 520, 0.28, 0.085, "sawtooth", 0)
-  tone(360, 880, 0.34, 0.06, "triangle", 0.05)
+  sfxEmpBomb()
 }
 
 /** 霸体撞碎障碍 */
 export function sfxSmash(): void {
-  tone(260, 95, 0.16, 0.08, "sawtooth", 0)
-  tone(520, 220, 0.12, 0.05, "triangle", 0.02)
+  tone(260, 95, 0.16, 0.075, "sawtooth", 0)
+  tone(520, 220, 0.12, 0.045, "triangle", 0.02)
 }
 
 /** 护盾受击 */

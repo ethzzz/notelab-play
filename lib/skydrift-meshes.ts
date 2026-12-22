@@ -1997,3 +1997,516 @@ export function createFloatingIslandMesh(tex: SkyTextures, scale = 1, seed = 1) 
   group.scale.setScalar(scale)
   return { group, beaconCrystal, satellites }
 }
+
+// ==================== 空战对战 3D 建模（敌机编队 / 重装炮艇 / 巨型战舰 BOSS / 补给核 / 瞄准准星） ====================
+
+/** 创建流线型敌方轻型拦截机（机头朝向 +Z 迎向玩家，暗铁+赤红涂装，极具压迫感） */
+export function createEnemyInterceptorMesh(tex: SkyTextures) {
+  const group = new THREE.Group()
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: "#2b3545",
+    metalness: 0.72,
+    roughness: 0.28,
+    bumpMap: tex.panelBump,
+    bumpScale: 0.018,
+    clearcoat: 0.72,
+    emissive: "#000000",
+    emissiveIntensity: 0,
+  })
+  const accentMat = new THREE.MeshPhysicalMaterial({
+    color: "#e11d48",
+    metalness: 0.55,
+    roughness: 0.24,
+    clearcoat: 0.85,
+  })
+  const glowMat = new THREE.MeshBasicMaterial({ color: "#fb7185" })
+
+  // 锐利梭形机身（朝 +Z）
+  const fuseGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0.0, 1.85),
+    new THREE.Vector2(0.24, 1.2),
+    new THREE.Vector2(0.46, 0.2),
+    new THREE.Vector2(0.38, -0.95),
+    new THREE.Vector2(0.18, -1.45),
+    new THREE.Vector2(0.0, -1.52),
+  ], 18)
+  fuseGeo.rotateX(Math.PI / 2)
+  fuseGeo.scale(1.0, 0.62, 1.0)
+  group.add(new THREE.Mesh(fuseGeo, hullMat))
+
+  // 赤红狭长电子眼座舱
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 10), glowMat)
+  visor.scale.set(0.85, 0.5, 1.6)
+  visor.position.set(0, 0.22, 0.35)
+  group.add(visor)
+
+  // 前掠镰刀双翼
+  const wingShape = new THREE.Shape()
+  wingShape.moveTo(0.28, 0.45)
+  wingShape.quadraticCurveTo(1.25, 0.88, 2.25, 1.15)
+  wingShape.lineTo(2.05, 0.62)
+  wingShape.quadraticCurveTo(1.25, -0.15, 0.32, -0.68)
+  wingShape.closePath()
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+    depth: 0.06,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.025,
+    bevelSegments: 2,
+  })
+  wingGeo.rotateX(Math.PI / 2)
+
+  for (const side of [-1, 1]) {
+    const w = new THREE.Mesh(wingGeo, hullMat)
+    w.scale.x = side
+    w.position.set(0, 0.02, 0.05)
+    group.add(w)
+
+    const blade = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 1.35, 6, 8), accentMat)
+    blade.rotation.z = Math.PI / 2
+    blade.rotation.y = side * 0.32
+    blade.position.set(side * 1.25, 0.02, 0.58)
+    group.add(blade)
+
+    // 翼根双炮口
+    const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.85, 8), accentMat)
+    gun.rotation.x = Math.PI / 2
+    gun.position.set(side * 0.72, -0.08, 0.82)
+    group.add(gun)
+  }
+
+  // 双斜向小垂尾
+  const finGeo = new THREE.ConeGeometry(0.18, 0.82, 8)
+  for (const side of [-1, 1]) {
+    const f = new THREE.Mesh(finGeo, accentMat)
+    f.position.set(side * 0.48, 0.36, -0.78)
+    f.rotation.z = -side * 0.45
+    f.rotation.x = -0.35
+    group.add(f)
+  }
+
+  // 引擎核心红光精灵（正面远距即可清晰识别敌机位置！）
+  const coreSprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex.glowSprite,
+      color: "#fb7185",
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  coreSprite.scale.set(2.4, 2.4, 1)
+  coreSprite.position.set(0, 0.05, 0.4)
+  group.add(coreSprite)
+
+  return { group, hullMat }
+}
+
+/** 创建重装双体炮艇（高血量 + 旋转背炮 + 警示斜纹装甲舱 + 稳定掉落强化球） */
+export function createEnemyGunshipMesh(tex: SkyTextures) {
+  const group = new THREE.Group()
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: "#334155",
+    metalness: 0.78,
+    roughness: 0.3,
+    bumpMap: tex.panelBump,
+    bumpScale: 0.022,
+    clearcoat: 0.6,
+    emissive: "#000000",
+    emissiveIntensity: 0,
+  })
+  const hazardMat = new THREE.MeshStandardMaterial({
+    map: tex.hazardStripe,
+    metalness: 0.7,
+    roughness: 0.35,
+  })
+  const accentMat = new THREE.MeshPhysicalMaterial({
+    color: "#f97316",
+    metalness: 0.58,
+    roughness: 0.25,
+    clearcoat: 0.8,
+  })
+  const coreMat = new THREE.MeshBasicMaterial({ color: "#fb923c" })
+
+  // 中央圆润厚重装甲主舰体
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1.55, 24, 16), hullMat)
+  body.scale.set(1.38, 0.68, 1.32)
+  group.add(body)
+
+  // 正面重型警示撞角环
+  const band = new THREE.Mesh(new THREE.TorusGeometry(1.48, 0.16, 10, 32), hazardMat)
+  band.rotation.x = Math.PI / 2
+  band.scale.set(1.36, 1.25, 1)
+  group.add(band)
+
+  // 中央脉冲能量眼
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.54, 16, 12), coreMat)
+  eye.position.set(0, 0.05, 1.62)
+  group.add(eye)
+
+  // 左右双侧重装甲武器浮舱
+  for (const side of [-1, 1]) {
+    const pod = new THREE.Mesh(new THREE.CapsuleGeometry(0.58, 1.9, 10, 16), hullMat)
+    pod.rotation.x = Math.PI / 2
+    pod.position.set(side * 2.25, -0.05, 0.15)
+    group.add(pod)
+
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.09, 8, 22), accentMat)
+    collar.position.set(side * 2.25, -0.05, 0.96)
+    group.add(collar)
+
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.28, 1.1), hazardMat)
+    strut.position.set(side * 1.48, -0.02, 0.1)
+    group.add(strut)
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 1.35, 10), accentMat)
+    barrel.rotation.x = Math.PI / 2
+    barrel.position.set(side * 2.25, -0.05, 1.45)
+    group.add(barrel)
+  }
+
+  // 顶部旋转双联炮塔
+  const turret = new THREE.Group()
+  turret.position.set(0, 0.85, 0.1)
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.6), accentMat)
+  turret.add(dome)
+  for (const sx of [-0.22, 0.22]) {
+    const tb = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.3, 8), hullMat)
+    tb.rotation.x = Math.PI / 2
+    tb.position.set(sx, 0.2, 0.65)
+    turret.add(tb)
+  }
+  group.add(turret)
+
+  const aura = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex.glowSprite,
+      color: "#fb923c",
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  aura.scale.set(4.5, 4.5, 1)
+  aura.position.set(0, 0.1, 1.2)
+  group.add(aura)
+
+  return { group, hullMat, turret }
+}
+
+export interface BossRig {
+  group: THREE.Group
+  hullMat: THREE.MeshPhysicalMaterial
+  coreMat: THREE.MeshBasicMaterial
+  coreRing1: THREE.Group
+  coreRing2: THREE.Group
+  turretL: THREE.Group
+  turretR: THREE.Group
+  coreHalo: THREE.Sprite
+  hitFlashMats: THREE.MeshPhysicalMaterial[]
+}
+
+/** 创建震撼巨型浮空战舰 BOSS（宽约 22 单位，双侧可转向副炮 + 陀螺能量核心 + 多层指挥舰桥） */
+export function createBossMesh(tex: SkyTextures, hullHex: string, accentHex: string, glowHex: string): BossRig {
+  const group = new THREE.Group()
+
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: hullHex,
+    metalness: 0.78,
+    roughness: 0.28,
+    bumpMap: tex.panelBump,
+    bumpScale: 0.032,
+    clearcoat: 0.75,
+    emissive: "#000000",
+    emissiveIntensity: 0,
+  })
+  const armorAccent = new THREE.MeshPhysicalMaterial({
+    color: accentHex,
+    metalness: 0.65,
+    roughness: 0.24,
+    clearcoat: 0.85,
+    emissive: "#000000",
+    emissiveIntensity: 0,
+  })
+  const hazardMat = new THREE.MeshStandardMaterial({
+    map: tex.hazardStripe,
+    metalness: 0.72,
+    roughness: 0.34,
+  })
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: glowHex,
+    emissive: glowHex,
+    emissiveIntensity: 2.3,
+    roughness: 0.15,
+  })
+  const coreMat = new THREE.MeshBasicMaterial({ color: "#ffffff" })
+
+  // 1. 中央巨型纺锤舰体（面向 +Z）
+  const mainGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0.0, 5.8),
+    new THREE.Vector2(1.4, 4.9),
+    new THREE.Vector2(2.8, 2.8),
+    new THREE.Vector2(3.6, 0.2),
+    new THREE.Vector2(3.1, -3.2),
+    new THREE.Vector2(1.9, -5.6),
+    new THREE.Vector2(0.0, -6.2),
+  ], 32)
+  mainGeo.rotateX(Math.PI / 2)
+  mainGeo.scale(1.45, 0.52, 1.0)
+  group.add(new THREE.Mesh(mainGeo, hullMat))
+
+  // 上层流线指挥舰桥 + 发光舰桥舷窗带
+  const bridge = new THREE.Mesh(new THREE.SphereGeometry(2.35, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), armorAccent)
+  bridge.scale.set(1.3, 0.68, 1.65)
+  bridge.position.set(0, 1.15, -0.45)
+  group.add(bridge)
+
+  const visorBand = new THREE.Mesh(new THREE.TorusGeometry(2.22, 0.11, 10, 32, Math.PI * 0.85), glowMat)
+  visorBand.rotation.x = Math.PI / 2
+  visorBand.rotation.z = Math.PI * 0.075
+  visorBand.scale.set(1.22, 1.48, 1)
+  visorBand.position.set(0, 1.65, -0.2)
+  group.add(visorBand)
+
+  // 2. 宏伟掠翼重甲甲板（左右延展至 ±11 单位！）
+  const wingShape = new THREE.Shape()
+  wingShape.moveTo(2.4, 3.1)
+  wingShape.bezierCurveTo(5.6, 2.8, 8.8, 1.4, 11.2, -1.6)
+  wingShape.quadraticCurveTo(11.6, -2.6, 10.6, -3.2)
+  wingShape.bezierCurveTo(8.0, -3.4, 5.2, -2.8, 2.5, -3.2)
+  wingShape.closePath()
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+    depth: 0.62,
+    bevelEnabled: true,
+    bevelThickness: 0.22,
+    bevelSize: 0.2,
+    bevelSegments: 3,
+    curveSegments: 20,
+  })
+  wingGeo.rotateX(Math.PI / 2)
+
+  for (const side of [-1, 1]) {
+    const w = new THREE.Mesh(wingGeo, hullMat)
+    w.scale.x = side
+    w.position.set(0, 0.28, -0.3)
+    group.add(w)
+
+    // 翼面警示边甲条
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.24, 0.72), hazardMat)
+    strip.position.set(side * 6.4, 0.34, 0.55)
+    strip.rotation.y = -side * 0.32
+    group.add(strip)
+
+    // 能量导管发光条
+    const conduit = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 5.2, 8, 12), glowMat)
+    conduit.rotation.z = Math.PI / 2
+    conduit.rotation.y = -side * 0.28
+    conduit.position.set(side * 6.0, 0.52, -0.45)
+    group.add(conduit)
+
+    // 背部竖立护盾塔柱 + 信标光晕
+    const pylon = new THREE.Mesh(new THREE.ConeGeometry(0.65, 3.6, 10), armorAccent)
+    pylon.position.set(side * 5.2, 2.05, -0.9)
+    pylon.rotation.z = -side * 0.22
+    group.add(pylon)
+
+    const pGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: tex.glowSprite,
+        color: glowHex,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    pGlow.position.set(side * 5.6, 3.85, -0.9)
+    pGlow.scale.set(2.4, 2.4, 1)
+    group.add(pGlow)
+
+    // 翼下悬浮推进巨环引擎 ×2
+    for (const ex of [3.8, 8.2]) {
+      const eng = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.2, 10, 22), hazardMat)
+      eng.rotation.x = Math.PI / 2
+      eng.position.set(side * ex, -0.92, -0.5)
+      group.add(eng)
+      const flame = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: tex.glowSprite,
+          color: glowHex,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      )
+      flame.position.set(side * ex, -1.5, -0.5)
+      flame.scale.set(2.5, 2.5, 1)
+      group.add(flame)
+    }
+  }
+
+  // 3. 左右双侧可跟踪瞄准副炮塔
+  const buildBossTurret = (xPos: number) => {
+    const t = new THREE.Group()
+    t.position.set(xPos, -0.15, 2.1)
+    const pod = new THREE.Mesh(new THREE.SphereGeometry(0.96, 18, 14), armorAccent)
+    pod.scale.set(1.0, 0.78, 1.25)
+    t.add(pod)
+    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), coreMat)
+    lens.position.set(0, 0.05, 1.02)
+    t.add(lens)
+    for (const bx of [-0.34, 0.34]) {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.2, 10), hullMat)
+      barrel.rotation.x = Math.PI / 2
+      barrel.position.set(bx, -0.18, 1.45)
+      t.add(barrel)
+    }
+    group.add(t)
+    return t
+  }
+  const turretL = buildBossTurret(-5.6)
+  const turretR = buildBossTurret(5.6)
+
+  // 4. 中央巨型陀螺能量核心（最醒目的玩家集火弱点！）
+  const corePos = new THREE.Vector3(0, -0.1, 4.35)
+  const coreSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(1.38, 2), coreMat)
+  coreSphere.position.copy(corePos)
+  group.add(coreSphere)
+
+  const coreRing1 = new THREE.Group()
+  coreRing1.position.copy(corePos)
+  coreRing1.add(new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.16, 12, 40), glowMat))
+  group.add(coreRing1)
+
+  const coreRing2 = new THREE.Group()
+  coreRing2.position.copy(corePos)
+  const r2Mesh = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.11, 10, 44), hazardMat)
+  r2Mesh.rotation.x = Math.PI / 2
+  coreRing2.add(r2Mesh)
+  group.add(coreRing2)
+
+  const coreHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex.glowSprite,
+      color: glowHex,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  coreHalo.position.copy(corePos)
+  coreHalo.scale.set(6.8, 6.8, 1)
+  group.add(coreHalo)
+
+  return {
+    group,
+    hullMat,
+    coreMat,
+    coreRing1,
+    coreRing2,
+    turretL,
+    turretR,
+    coreHalo,
+    hitFlashMats: [hullMat, armorAccent],
+  }
+}
+
+/** 创建战场空投补给核（火力 / 护盾 / 武器切换） */
+export function createPickupMesh(
+  tex: SkyTextures,
+  colorHex: string,
+  kind: "power" | "shield" | "weapon",
+) {
+  const group = new THREE.Group()
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: colorHex,
+    emissive: colorHex,
+    emissiveIntensity: 1.45,
+    metalness: 0.35,
+    roughness: 0.1,
+    clearcoat: 1.0,
+  })
+  const coreGeo =
+    kind === "shield"
+      ? new THREE.CylinderGeometry(0.75, 0.75, 0.32, 6)
+      : kind === "weapon"
+        ? new THREE.DodecahedronGeometry(0.72, 0)
+        : new THREE.OctahedronGeometry(0.82, 0)
+
+  const core = new THREE.Mesh(coreGeo, mat)
+  if (kind === "shield") core.rotation.x = Math.PI / 2
+  group.add(core)
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.12, 0.06, 8, 28),
+    new THREE.MeshBasicMaterial({
+      color: "#ffffff",
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  group.add(ring)
+
+  const ring2 = new THREE.Mesh(
+    new THREE.TorusGeometry(1.36, 0.035, 8, 28),
+    new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.6,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  ring2.rotation.x = Math.PI / 2.2
+  group.add(ring2)
+
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex.glowSprite,
+      color: colorHex,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  halo.scale.set(3.4, 3.4, 1)
+  group.add(halo)
+
+  return { group, core, ring, ring2 }
+}
+
+/** 创建全息 3D 前方瞄准准星（星际火狐风空间景深参照！） */
+export function createReticleMesh() {
+  const group = new THREE.Group()
+  const mat = new THREE.MeshBasicMaterial({
+    color: "#7dd3fc",
+    transparent: true,
+    opacity: 0.62,
+    blending: THREE.AdditiveBlending,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  const outer = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.15, 32), mat)
+  group.add(outer)
+
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.14, 16), mat)
+  group.add(dot)
+
+  const tickGeo = new THREE.PlaneGeometry(0.45, 0.09)
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2
+    const t = new THREE.Mesh(tickGeo, mat)
+    t.position.set(Math.cos(a) * 1.48, Math.sin(a) * 1.48, 0)
+    t.rotation.z = a
+    group.add(t)
+  }
+  return { group, mat }
+}
