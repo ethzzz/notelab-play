@@ -337,7 +337,7 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
     emissiveMap: tex.craftEmissive[spec.id],
     emissiveIntensity: 1.35,
     normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.5, 0.5),
     roughnessMap: tex.panelRough,
     roughness: 1.0,
     metalness: isSolaris ? 0.7 : 0.56,
@@ -348,12 +348,12 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
   const plainBodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.bodyColor,
     normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.65, 0.65),
+    normalScale: new THREE.Vector2(0.28, 0.28),
     roughnessMap: tex.panelRough,
-    roughness: 0.9,
+    roughness: 0.78,
     metalness: isSolaris ? 0.68 : 0.54,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.12,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.11,
     envMapIntensity: 1.25,
   })
   const accentMat = new THREE.MeshPhysicalMaterial({
@@ -627,7 +627,15 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
 
   let tailHalo: THREE.Mesh | undefined
   if (isAstral) {
-    tailHalo = new THREE.Mesh(new THREE.TorusGeometry(1.56, 0.038, 12, 48, Math.PI * 0.96), glowMat)
+    const haloMat = new THREE.MeshStandardMaterial({
+      color: spec.glowColor,
+      emissive: spec.glowColor,
+      emissiveIntensity: 1.38,
+      transparent: true,
+      opacity: 0.86,
+      roughness: 0.18,
+    })
+    tailHalo = new THREE.Mesh(new THREE.TorusGeometry(1.56, 0.026, 12, 56, Math.PI * 0.96), haloMat)
     tailHalo.position.set(0, 0.14, 1.96); tailHalo.rotation.z = Math.PI * 0.02; root.add(tailHalo)
   }
 

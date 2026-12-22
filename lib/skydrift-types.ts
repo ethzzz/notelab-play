@@ -197,6 +197,7 @@ export interface SkySnapshot {
   empActive: boolean
   waveProgress: number // 0..1 当前空域距 BOSS 出现进度
   sectorBanner: string // 新关卡开场横幅文案（为空时不显示）
+  toast: string // 拾取/破甲/穿环实时短提示
   bossActive: boolean
   bossWarning: boolean
   bossName: string

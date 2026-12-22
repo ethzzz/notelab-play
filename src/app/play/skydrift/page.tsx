@@ -58,6 +58,7 @@ const INIT_SNAP: SkySnapshot = {
   empActive: false,
   waveProgress: 0,
   sectorBanner: "",
+  toast: "",
   bossActive: false,
   bossWarning: false,
   bossName: "",
@@ -152,11 +153,27 @@ export default function SkyDriftPage() {
     engineRef.current?.setCraft(id)
   }
 
-  const startGame = () => {
+  const startGame = useCallback(() => {
     setFinish(null)
     engineRef.current?.startRun()
     track("game_start", { game_code: GAME_CODE, craft })
-  }
+  }, [craft])
+
+  // 快捷启动与重开：菜单态 Enter 出击，结算态 R 再次出击
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase()
+      if (snap.phase === "menu" && k === "enter") {
+        e.preventDefault()
+        startGame()
+      } else if (snap.phase === "gameover" && k === "r") {
+        e.preventDefault()
+        startGame()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [snap.phase, startGame])
 
   const toggleMute = () => {
     const next = !muted
@@ -304,9 +321,24 @@ export default function SkyDriftPage() {
         </div>
       )}
 
+      {/* 低护盾警示红晕（仅剩 1 点护盾时轻柔脉冲提示，不遮挡弹幕视线） */}
+      {snap.phase === "playing" && snap.shield === 1 && (
+        <div
+          className="pointer-events-none absolute inset-0 z-10 animate-pulse"
+          style={{ boxShadow: "inset 0 0 88px rgba(244,63,94,0.42)" }}
+        />
+      )}
+
       {/* 游玩态底部：当前武器与等级 + 双格 EMP 能量条 + 清屏大招按钮 */}
       {inPlay && (
         <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 px-4 md:bottom-6">
+          {snap.toast && (
+            <div className="mx-auto mb-2.5 flex justify-center">
+              <div className="rounded-full border border-amber-300/55 bg-slate-950/70 px-4 py-1 text-xs font-bold tracking-wide text-amber-200 shadow-lg backdrop-blur-md">
+                {snap.toast}
+              </div>
+            </div>
+          )}
           <div className="mx-auto flex max-w-2xl items-end justify-between gap-2.5 sm:gap-3">
             <div className="flex flex-1 flex-col gap-1.5 rounded-2xl border border-white/25 bg-slate-950/42 px-3.5 py-2.5 backdrop-blur-md">
               <div className="flex items-center justify-between text-[11px] font-semibold text-white/95">
@@ -382,10 +414,10 @@ export default function SkyDriftPage() {
               {save.bestScore > 0 && (
                 <div className="rounded-xl border border-white/25 bg-slate-950/42 px-3 py-2 text-right text-white backdrop-blur-md">
                   <div className="text-[10px] text-white/70">最佳战绩</div>
-                  <div className="font-mono text-sm font-black text-amber-300">
+                  <div className="whitespace-nowrap font-mono text-sm font-black text-amber-300">
                     {save.bestScore.toLocaleString("en-US")}
                   </div>
-                  <div className="font-mono text-[10.5px] text-sky-200">
+                  <div className="whitespace-nowrap font-mono text-[10.5px] text-sky-200">
                     击毁 {save.bestKills} · 战舰 {save.totalBosses}
                   </div>
                 </div>
@@ -393,44 +425,53 @@ export default function SkyDriftPage() {
             </div>
           </div>
 
-          {/* 底部：3 架流线战机切换 + 出击按钮（独立 z-30 防事件干扰） */}
-          <div className="pointer-events-auto relative z-30 mx-auto flex w-full max-w-3xl flex-col gap-3 rounded-2xl border border-white/28 bg-slate-950/48 p-3.5 shadow-2xl backdrop-blur-xl sm:flex-row sm:items-center sm:justify-between sm:p-4">
-            <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-2">
-              {CRAFT_ORDER.map((id) => {
-                const c = CRAFT_SPECS[id]
-                const active = craft === id
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => pickCraft(id)}
-                    className={`flex cursor-pointer flex-col items-start rounded-xl border px-3 py-2 text-left transition sm:min-w-[132px] ${
-                      active
-                        ? "border-white/85 bg-white/20 shadow-md"
-                        : "border-white/15 bg-white/5 hover:border-white/40 hover:bg-white/12"
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-1.5">
-                      <span className="text-xs font-bold text-white sm:text-[13px]">{c.name}</span>
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ background: c.accentColor, boxShadow: `0 0 8px ${c.glowColor}` }}
-                      />
-                    </div>
-                    <span className="mt-0.5 text-[10.5px] text-white/75">{c.tag}</span>
-                  </button>
-                )
-              })}
+          {/* 底部：3 架流线战机切换 + 机体属性芯片 + 出击按钮（独立 z-30 防事件干扰） */}
+          <div className="pointer-events-auto relative z-30 mx-auto flex w-full max-w-3xl flex-col gap-2.5 rounded-2xl border border-white/28 bg-slate-950/52 p-3.5 shadow-2xl backdrop-blur-xl sm:p-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-2">
+                {CRAFT_ORDER.map((id) => {
+                  const c = CRAFT_SPECS[id]
+                  const active = craft === id
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => pickCraft(id)}
+                      className={`flex cursor-pointer flex-col items-start rounded-xl border px-3 py-2 text-left transition sm:min-w-[132px] ${
+                        active
+                          ? "border-white/85 bg-white/20 shadow-md"
+                          : "border-white/15 bg-white/5 hover:border-white/40 hover:bg-white/12"
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1.5">
+                        <span className="text-xs font-bold text-white sm:text-[13px]">{c.name}</span>
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ background: c.accentColor, boxShadow: `0 0 8px ${c.glowColor}` }}
+                        />
+                      </div>
+                      <span className="mt-0.5 text-[10.5px] text-white/75">{c.tag}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={startGame}
+                className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 via-blue-500 to-indigo-500 px-7 text-sm font-black text-white shadow-lg shadow-sky-500/35 transition hover:brightness-110 active:scale-[0.98]"
+              >
+                <Play size={16} fill="currentColor" />
+                开始巡航
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={startGame}
-              className="inline-flex min-h-[48px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-400 via-blue-500 to-indigo-500 px-7 text-sm font-black text-white shadow-lg shadow-sky-500/35 transition hover:brightness-110 active:scale-[0.98]"
-            >
-              <Play size={16} fill="currentColor" />
-              开始巡航
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-white/10 pt-2 text-[11px] text-white/80">
+              <span>{CRAFT_SPECS[craft].desc}</span>
+              <span className="whitespace-nowrap font-mono text-[10.5px] text-sky-200">
+                护盾 {CRAFT_SPECS[craft].maxShield} · 机动 {Math.round(CRAFT_SPECS[craft].handling * 100)}% · 充能 {Math.round(CRAFT_SPECS[craft].boostRate * 100)}%
+              </span>
+            </div>
           </div>
         </div>
       )}
