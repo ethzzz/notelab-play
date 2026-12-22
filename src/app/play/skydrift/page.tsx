@@ -39,7 +39,7 @@ import { blankSkySave, loadSkySave, saveSkySave, type SkyDriftSave } from "@play
 const INIT_SNAP: SkySnapshot = {
   phase: "menu",
   craftId: "zephyr",
-  biomeName: "晨曦金海",
+  biomeName: "星轨夜航",
   stage: 1,
   score: 0,
   distance: 0,
@@ -168,7 +168,7 @@ export default function SkyDriftPage() {
   const bossPct = snap.bossMaxHp > 0 ? Math.max(0, Math.min(100, (snap.bossHp / snap.bossMaxHp) * 100)) : 0
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#1e3a5f] select-none">
+    <div className="relative h-full w-full overflow-hidden bg-[#060d1f] select-none">
       {/* 全屏 Three.js WebGL 3D 空战舞台 */}
       <div
         ref={stageRef}
@@ -358,7 +358,7 @@ export default function SkyDriftPage() {
                 星海巡航
               </h1>
               <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-white/92 sm:text-sm">
-                驾驭流线翼艇迎击敌机编队，切换升级三大主炮，释放 EMP 清屏星爆，决战三境巨型战舰 BOSS。
+                驾驭未来翼艇穿梭星轨夜航、量子霓城与苍穹裂隙，升级三大主炮、释放 EMP 星爆，决战巨型浮空战舰 BOSS。
               </p>
             </div>
 

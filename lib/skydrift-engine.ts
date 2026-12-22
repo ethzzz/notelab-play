@@ -413,7 +413,7 @@ export class SkyDriftEngine {
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.12
+    this.renderer.toneMappingExposure = 0.98
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
     container.appendChild(this.renderer.domElement)
@@ -434,11 +434,11 @@ export class SkyDriftEngine {
     this.envRT = this.pmrem.fromScene(new RoomEnvironment(), 0.04)
     this.scene.environment = this.envRT.texture
 
-    // 5. 三点电影光照
-    this.hemiLight = new THREE.HemisphereLight(SKY_BIOMES[0].ambientColor, "#546e8f", 1.0)
+    // 5. 未来感冷调三点布光（压暗环境基底，突出青蓝/银白金属轮廓边缘光）
+    this.hemiLight = new THREE.HemisphereLight(SKY_BIOMES[0].ambientColor, "#0f1e36", 0.62)
     this.scene.add(this.hemiLight)
 
-    this.keyLight = new THREE.DirectionalLight(SKY_BIOMES[0].keyLightColor, 2.45)
+    this.keyLight = new THREE.DirectionalLight(SKY_BIOMES[0].keyLightColor, 1.95)
     this.keyLight.position.set(18, 32, -16)
     this.keyLight.castShadow = true
     this.keyLight.shadow.mapSize.set(1024, 1024)
@@ -450,7 +450,7 @@ export class SkyDriftEngine {
     this.keyLight.shadow.camera.bottom = -20
     this.scene.add(this.keyLight)
 
-    this.rimLight = new THREE.DirectionalLight("#93c5fd", 1.15)
+    this.rimLight = new THREE.DirectionalLight("#38bdf8", 1.75)
     this.rimLight.position.set(-14, 10, 26)
     this.scene.add(this.rimLight)
 
@@ -1242,7 +1242,7 @@ export class SkyDriftEngine {
     this.cCloudRim.set(a.cloudRim)
     this.cAmbient.set(a.ambientColor)
     this.cKey.set(a.keyLightColor)
-    this.pushBiomeUniforms(biomeIdx % SKY_BIOMES.length === 2 ? 0.85 : 0)
+    this.pushBiomeUniforms(0.92 - (biomeIdx % SKY_BIOMES.length) * 0.12)
   }
 
   private applyBiomeSmooth(dt: number): string {
@@ -1261,7 +1261,7 @@ export class SkyDriftEngine {
     this.cCloudRim.lerp(new THREE.Color(a.cloudRim), k)
     this.cAmbient.lerp(new THREE.Color(a.ambientColor), k)
     this.cKey.lerp(new THREE.Color(a.keyLightColor), k)
-    this.pushBiomeUniforms(targetIdx === 2 ? 0.85 : 0)
+    this.pushBiomeUniforms(0.92 - targetIdx * 0.12)
     return a.name
   }
 

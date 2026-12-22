@@ -241,7 +241,7 @@ function createCraftLiveryTexture(
   }
 
   // 机身微编号标记
-  ctx.fillStyle = id === "solaris" ? "#7c2d12" : id === "astral" ? "#312e81" : "#0369a1"
+  ctx.fillStyle = id === "solaris" ? "#fbbf24" : id === "astral" ? "#22d3ee" : "#38bdf8"
   ctx.font = "bold 28px monospace"
   ctx.fillText(decal, 44, 108)
   ctx.fillText(decal, 300, 396)
@@ -253,41 +253,52 @@ function createCraftLiveryTexture(
   return tex
 }
 
-/** 创建分层沉积岩纹理（浮空岛悬崖峭壁用，告别灰白光面圆锥） */
+/** 创建暗色玄武钛岩纹理（浮空要塞岩体用，沉稳硬核科技感） */
 function createRockMaps(): { albedo: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
   const size = 512
   const [ac, actx] = makeCanvas(size, size)
   const [bc, bctx] = makeCanvas(size, size)
   const rng = seededRand(887766)
 
-  actx.fillStyle = "#5b6472"
+  actx.fillStyle = "#182233"
   actx.fillRect(0, 0, size, size)
   bctx.fillStyle = "#808080"
   bctx.fillRect(0, 0, size, size)
 
-  // 水平岩层色带
-  const palette = ["#475569", "#5c6778", "#6d6a6e", "#525f73", "#7b7268", "#3f4c5e"]
+  // 水平暗黑合金岩层色带
+  const palette = ["#141c2b", "#1e293b", "#263348", "#101724", "#2a3952", "#1a2436"]
   let y = 0
   while (y < size) {
     const h = 14 + rng() * 34
     actx.fillStyle = palette[Math.floor(rng() * palette.length)]
-    actx.globalAlpha = 0.65
+    actx.globalAlpha = 0.78
     actx.fillRect(0, y, size, h)
 
-    const bv = Math.floor(90 + rng() * 90)
+    const bv = Math.floor(85 + rng() * 95)
     bctx.fillStyle = `rgb(${bv},${bv},${bv})`
     bctx.fillRect(0, y, size, h)
     y += h * 0.88
   }
   actx.globalAlpha = 1
 
+  // 微弱青蓝能源岩脉细缝
+  for (let i = 0; i < 12; i++) {
+    const ly = rng() * size
+    actx.strokeStyle = "rgba(56,189,248,0.22)"
+    actx.lineWidth = 1.6
+    actx.beginPath()
+    actx.moveTo(0, ly)
+    actx.lineTo(size, ly + (rng() - 0.5) * 16)
+    actx.stroke()
+  }
+
   // 纵向风化裂隙
   for (let i = 0; i < 65; i++) {
     let x = rng() * size
     let cy = rng() * size * 0.3
-    actx.strokeStyle = "rgba(25,30,40,0.42)"
+    actx.strokeStyle = "rgba(6,10,18,0.58)"
     actx.lineWidth = 1 + rng() * 2.5
-    bctx.strokeStyle = "rgba(20,20,20,0.7)"
+    bctx.strokeStyle = "rgba(20,20,20,0.75)"
     bctx.lineWidth = 1.5 + rng() * 2.8
     actx.beginPath()
     bctx.beginPath()
@@ -303,12 +314,12 @@ function createRockMaps(): { albedo: THREE.CanvasTexture; bump: THREE.CanvasText
     bctx.stroke()
   }
 
-  // 岩面斑驳颗粒
+  // 表面金属微粒
   for (let i = 0; i < 900; i++) {
     const px = rng() * size
     const py = rng() * size
-    const r = 1 + rng() * 4
-    actx.fillStyle = rng() > 0.5 ? "rgba(220,210,195,0.09)" : "rgba(20,26,38,0.12)"
+    const r = 1 + rng() * 3.5
+    actx.fillStyle = rng() > 0.5 ? "rgba(148,163,184,0.08)" : "rgba(5,10,18,0.18)"
     actx.beginPath()
     actx.arc(px, py, r, 0, Math.PI * 2)
     actx.fill()
@@ -324,35 +335,38 @@ function createRockMaps(): { albedo: THREE.CanvasTexture; bump: THREE.CanvasText
   return { albedo, bump }
 }
 
-/** 创建浮空岛高原草甸纹理（柔暖青翠过渡） */
+/** 创建未来碳纤维停机坪/科技甲板纹理（替代明亮草甸，契合星海科技基调） */
 function createGrassMaps(): { albedo: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
   const size = 256
   const [ac, actx] = makeCanvas(size, size)
   const [bc, bctx] = makeCanvas(size, size)
-  const rng = seededRand(445511)
 
-  actx.fillStyle = "#4d9c76"
+  actx.fillStyle = "#162235"
   actx.fillRect(0, 0, size, size)
-  bctx.fillStyle = "#7a7a7a"
+  bctx.fillStyle = "#6c6c6c"
   bctx.fillRect(0, 0, size, size)
 
-  const greens = ["#3d8b69", "#54aa7f", "#6ab87e", "#76b96d", "#3a7d65", "#86b56f"]
-  for (let i = 0; i < 650; i++) {
-    const x = rng() * size
-    const y = rng() * size
-    const r = 4 + rng() * 16
-    actx.fillStyle = greens[Math.floor(rng() * greens.length)]
-    actx.globalAlpha = 0.25
-    actx.beginPath()
-    actx.arc(x, y, r, 0, Math.PI * 2)
-    actx.fill()
-    const bv = Math.floor(85 + rng() * 85)
-    bctx.fillStyle = `rgba(${bv},${bv},${bv},0.35)`
-    bctx.beginPath()
-    bctx.arc(x, y, r * 0.65, 0, Math.PI * 2)
-    bctx.fill()
+  // 科技六角/方格装甲暗纹
+  actx.strokeStyle = "rgba(56,189,248,0.22)"
+  actx.lineWidth = 1.6
+  bctx.strokeStyle = "#3a3a3a"
+  bctx.lineWidth = 2
+  for (let p = 0; p <= size; p += 32) {
+    actx.beginPath(); actx.moveTo(p, 0); actx.lineTo(p, size); actx.stroke()
+    actx.beginPath(); actx.moveTo(0, p); actx.lineTo(size, p); actx.stroke()
+    bctx.beginPath(); bctx.moveTo(p, 0); bctx.lineTo(p, size); bctx.stroke()
+    bctx.beginPath(); bctx.moveTo(0, p); bctx.lineTo(size, p); bctx.stroke()
   }
-  actx.globalAlpha = 1
+
+  // 发光导引十字节点
+  actx.fillStyle = "rgba(56,189,248,0.55)"
+  for (let y = 32; y < size; y += 64) {
+    for (let x = 32; x < size; x += 64) {
+      actx.beginPath()
+      actx.arc(x, y, 2.5, 0, Math.PI * 2)
+      actx.fill()
+    }
+  }
 
   const albedo = new THREE.CanvasTexture(ac)
   albedo.colorSpace = THREE.SRGBColorSpace
@@ -435,9 +449,9 @@ export function createSkyTextures(): SkyTextures {
   const glowSprite = createGlowSpriteTexture()
   const cloudPuff = createCloudPuffTexture()
   const liveries: Record<CraftId, THREE.CanvasTexture> = {
-    zephyr: createCraftLiveryTexture("zephyr", "#f2f6fb", "#0ea5e9", "#0c4a6e", "ZP-01"),
-    solaris: createCraftLiveryTexture("solaris", "#f7e3b6", "#ea580c", "#fbbf24", "SL-07"),
-    astral: createCraftLiveryTexture("astral", "#e5dcff", "#9333ea", "#312e81", "AS-09"),
+    zephyr: createCraftLiveryTexture("zephyr", "#cbd5e1", "#0ea5e9", "#0f172a", "ZP-01"),
+    solaris: createCraftLiveryTexture("solaris", "#334155", "#f97316", "#fbbf24", "SL-07"),
+    astral: createCraftLiveryTexture("astral", "#2e2654", "#a855f7", "#22d3ee", "AS-09"),
   }
 
   return {
@@ -489,12 +503,12 @@ export function disposeObjectTree(obj: THREE.Object3D): void {
 /** 创建大气散射天空穹顶（随航程平滑插值晨曦 / 碧空 / 紫霞三套天色） */
 export function createSkyDome() {
   const uniforms = {
-    uZenith: { value: new THREE.Color("#2563a6") },
-    uHorizon: { value: new THREE.Color("#f8c9a8") },
-    uSunColor: { value: new THREE.Color("#fff4d6") },
-    uSunDir: { value: new THREE.Vector3(0.42, 0.34, -1).normalize() },
+    uZenith: { value: new THREE.Color("#050b1a") },
+    uHorizon: { value: new THREE.Color("#0d3857") },
+    uSunColor: { value: new THREE.Color("#7dd3fc") },
+    uSunDir: { value: new THREE.Vector3(0.45, 0.34, -1).normalize() },
     uTime: { value: 0 },
-    uStarAlpha: { value: 0 },
+    uStarAlpha: { value: 0.9 },
   }
 
   const mat = new THREE.ShaderMaterial({
@@ -524,36 +538,36 @@ export function createSkyDome() {
 
       void main() {
         vec3 d = normalize(vWorldDir);
-        float h = clamp(d.y * 0.95 + 0.08, 0.0, 1.0);
-        float t = pow(h, 0.56);
+        float h = clamp(d.y * 0.95 + 0.06, 0.0, 1.0);
+        float t = pow(h, 0.52);
         vec3 col = mix(uHorizon, uZenith, t);
 
-        // 地平线暖雾辉带
-        float band = exp(-abs(d.y - 0.02) * 8.0);
-        col = mix(col, uSunColor * 0.92 + uHorizon * 0.15, band * 0.38);
+        // 地平线冷冽电离层辉光带
+        float band = exp(-abs(d.y - 0.015) * 9.5);
+        col += uSunColor * band * 0.24;
 
-        // 柔和卷云高空丝带
+        // 科技感极光能量波纹丝带
         if (d.y > 0.04) {
-          vec2 cuv = d.xz / (d.y + 0.18) * 1.4;
-          float cirrus = sin(cuv.x * 2.1 + uTime * 0.03) * cos(cuv.y * 3.4 - cuv.x * 0.8);
-          float cMask = smoothstep(0.35, 0.92, cirrus) * smoothstep(0.04, 0.28, d.y) * smoothstep(0.95, 0.45, d.y);
-          col = mix(col, uSunColor * 0.95 + vec3(0.1), cMask * 0.11);
+          vec2 cuv = d.xz / (d.y + 0.22) * 1.65;
+          float aurora = sin(cuv.x * 2.4 + uTime * 0.12) * cos(cuv.y * 3.2 - cuv.x * 0.9);
+          float cMask = smoothstep(0.38, 0.95, aurora) * smoothstep(0.05, 0.25, d.y) * smoothstep(0.85, 0.35, d.y);
+          col += uSunColor * cMask * 0.14;
         }
 
-        // 太阳本体 + 双层 Mie 大气散射光晕
+        // 克制的远方恒星冷光（零刺眼白斑）
         float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
-        float sunDisc = smoothstep(0.9965, 0.999, sunDot);
-        float sunGlow = pow(sunDot, 20.0) * 0.65;
-        float sunWide = pow(sunDot, 4.2) * 0.26;
-        col += uSunColor * (sunDisc * 1.45 + sunGlow + sunWide);
+        float sunDisc = smoothstep(0.9978, 0.9993, sunDot);
+        float sunGlow = pow(sunDot, 28.0) * 0.38;
+        float sunWide = pow(sunDot, 5.5) * 0.15;
+        col += uSunColor * (sunDisc * 0.95 + sunGlow + sunWide);
 
-        // 紫霞暮光时淡入高空星点
-        if (uStarAlpha > 0.01 && d.y > 0.05) {
-          vec2 suv = floor((d.xz / (d.y + 0.25)) * 185.0);
+        // 全空域高对比闪烁星野
+        if (uStarAlpha > 0.01 && d.y > 0.03) {
+          vec2 suv = floor((d.xz / (d.y + 0.25)) * 210.0);
           float s = hash(suv);
-          float twinkle = 0.6 + 0.4 * sin(uTime * 2.5 + s * 62.8);
-          float star = step(0.9966, s) * twinkle * smoothstep(0.05, 0.45, d.y);
-          col += vec3(0.92, 0.95, 1.0) * star * uStarAlpha;
+          float twinkle = 0.55 + 0.45 * sin(uTime * 2.6 + s * 62.8);
+          float star = step(0.9958, s) * twinkle * smoothstep(0.03, 0.32, d.y);
+          col += mix(vec3(0.75, 0.92, 1.0), vec3(1.0, 0.85, 0.98), fract(s * 97.3)) * star * uStarAlpha;
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -565,14 +579,14 @@ export function createSkyDome() {
   return { mesh, uniforms }
 }
 
-/** 创建脚下翻涌的 FBM 云海（金色次表面散射镶边 + 远景大气熔融） */
+/** 创建脚下深邃翻涌的未来等离子云海 + 隐约流动的全息航道网格 */
 export function createCloudOcean() {
   const uniforms = {
     uTime: { value: 0 },
-    uCloudTop: { value: new THREE.Color("#fff4ec") },
-    uCloudBot: { value: new THREE.Color("#93a5c4") },
-    uCloudRim: { value: new THREE.Color("#ffd8a8") },
-    uFogColor: { value: new THREE.Color("#ecc6b4") },
+    uCloudTop: { value: new THREE.Color("#133252") },
+    uCloudBot: { value: new THREE.Color("#050d1c") },
+    uCloudRim: { value: new THREE.Color("#38bdf8") },
+    uFogColor: { value: new THREE.Color("#0a1c33") },
     uSpeedOffset: { value: 0 },
   }
 
@@ -581,7 +595,7 @@ export function createCloudOcean() {
     vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uSpeedOffset;
-      varying vec2 vUv;
+      varying vec2 vWorldXZ;
       varying float vHeight;
       varying float vDist;
 
@@ -610,8 +624,8 @@ export function createCloudOcean() {
       }
 
       void main() {
-        vUv = uv;
         vec3 pos = position;
+        vWorldXZ = vec2(pos.x, pos.z - uSpeedOffset);
         vec2 np = vec2(pos.x * 0.028, pos.z * 0.024 - uSpeedOffset * 0.024);
         float h = fbm(np) * 1.0 + fbm(np * 1.9 + 4.3) * 0.38;
         pos.y += (h - 0.55) * 9.8;
@@ -626,13 +640,21 @@ export function createCloudOcean() {
       uniform vec3 uCloudBot;
       uniform vec3 uCloudRim;
       uniform vec3 uFogColor;
+      varying vec2 vWorldXZ;
       varying float vHeight;
       varying float vDist;
 
       void main() {
         vec3 base = mix(uCloudBot, uCloudTop, smoothstep(0.18, 0.88, vHeight));
-        float rim = smoothstep(0.6, 0.96, vHeight);
-        vec3 col = mix(base, uCloudRim, rim * 0.48);
+        float rim = smoothstep(0.58, 0.96, vHeight);
+        vec3 col = mix(base, uCloudRim, rim * 0.32);
+
+        // 科技全息经纬能量网（隐约映在云海表面，强化超音速纵深感！）
+        vec2 gv = abs(fract(vWorldXZ * 0.065 - 0.5) - 0.5) / 0.032;
+        float line = 1.0 - min(min(gv.x, gv.y), 1.0);
+        float gridFade = smoothstep(185.0, 42.0, vDist);
+        col += uCloudRim * line * 0.14 * gridFade;
+
         float fogFactor = smoothstep(65.0, 215.0, vDist);
         col = mix(col, uFogColor, fogFactor);
         gl_FragColor = vec4(col, 1.0);
@@ -1388,12 +1410,12 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
 export function createGateMesh(tex: SkyTextures) {
   const group = new THREE.Group()
   const outerMat = new THREE.MeshPhysicalMaterial({
-    color: "#d4dde8",
-    metalness: 0.84,
+    color: "#334155",
+    metalness: 0.86,
     roughness: 0.24,
     bumpMap: tex.panelBump,
-    bumpScale: 0.015,
-    clearcoat: 0.72,
+    bumpScale: 0.016,
+    clearcoat: 0.78,
   })
   const darkClampMat = new THREE.MeshStandardMaterial({
     color: "#1e293b",
@@ -1840,44 +1862,37 @@ export function createFloatingIslandMesh(tex: SkyTextures, scale = 1, seed = 1) 
     group.add(b)
   }
 
-  // 3. 2~4 棵非方块曲面风格大树（CatmullRomCurve3 弯曲树干 + 柔和多层圆簇树冠）
-  const trunkMat = new THREE.MeshStandardMaterial({ color: "#5c4033", roughness: 0.92 })
-  const foliagePalette = ["#2f7d57", "#3f9466", "#58a871", "#4b8c5e"]
-  const treeCount = 2 + Math.floor(rng() * 3)
-  for (let i = 0; i < treeCount; i++) {
-    const a = (i / treeCount) * Math.PI * 2 + rng() * 0.7
+  // 3. 2~4 座未来感能源雷达阵列塔（替代绿色圆树，强化星轨要塞科技感）
+  const mastMat = new THREE.MeshStandardMaterial({ color: "#1e293b", metalness: 0.85, roughness: 0.28 })
+  const pylonGlowMat = new THREE.MeshBasicMaterial({ color: "#38bdf8" })
+  const pylonCount = 2 + Math.floor(rng() * 3)
+  for (let i = 0; i < pylonCount; i++) {
+    const a = (i / pylonCount) * Math.PI * 2 + rng() * 0.7
     const r = 1.65 + rng() * 1.45
     const tx = Math.cos(a) * r
     const tz = Math.sin(a) * r
-    const th = 1.3 + rng() * 0.85
+    const th = 1.45 + rng() * 0.95
 
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(tx, 1.0, tz),
-      new THREE.Vector3(tx + (rng() - 0.5) * 0.42, 1.0 + th * 0.52, tz + (rng() - 0.5) * 0.42),
-      new THREE.Vector3(tx + (rng() - 0.5) * 0.55, 1.0 + th, tz + (rng() - 0.5) * 0.55),
-    ])
-    const trunk = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, 0.12, 8, false), trunkMat)
-    group.add(trunk)
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.22, th, 8), mastMat)
+    mast.position.set(tx, 0.95 + th * 0.5, tz)
+    group.add(mast)
 
-    const tip = curve.getPoint(1)
-    const leafMat = new THREE.MeshStandardMaterial({
-      color: foliagePalette[Math.floor(rng() * foliagePalette.length)],
-      roughness: 0.78,
-    })
-    for (let c = 0; c < 3; c++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.45 + rng() * 0.28, 12, 10), leafMat)
-      puff.scale.set(1.15, 0.78, 1.08)
-      puff.position.set(tip.x + (c - 1) * 0.34, tip.y + (c === 1 ? 0.2 : -0.05), tip.z + (rng() - 0.5) * 0.35)
-      group.add(puff)
-    }
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.32 + rng() * 0.14, 0.032, 8, 20), pylonGlowMat)
+    ring.rotation.x = Math.PI / 2
+    ring.position.set(tx, 0.95 + th * 0.72, tz)
+    group.add(ring)
+
+    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), pylonGlowMat)
+    tip.position.set(tx, 0.98 + th, tz)
+    group.add(tip)
   }
 
-  // 4. 雕塑感云端灯塔尖塔 + 悬空旋转光晶信标
+  // 4. 雕塑感轨道信标尖塔 + 悬空旋转光晶信标
   const towerMat = new THREE.MeshPhysicalMaterial({
-    color: "#f1f5f9",
-    metalness: 0.28,
+    color: "#334155",
+    metalness: 0.78,
     roughness: 0.24,
-    clearcoat: 0.75,
+    clearcoat: 0.85,
   })
   const towerTrimMat = new THREE.MeshStandardMaterial({
     color: "#38bdf8",
@@ -1937,9 +1952,9 @@ export function createFloatingIslandMesh(tex: SkyTextures, scale = 1, seed = 1) 
   const waterfall = new THREE.Mesh(
     wfGeo,
     new THREE.MeshBasicMaterial({
-      color: "#bae6fd",
+      color: "#38bdf8",
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.42,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
@@ -1949,9 +1964,10 @@ export function createFloatingIslandMesh(tex: SkyTextures, scale = 1, seed = 1) 
     const mist = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: tex.cloudPuff,
-        color: "#e0f2fe",
+        color: "#0ea5e9",
         transparent: true,
-        opacity: 0.56 - m * 0.16,
+        opacity: 0.36 - m * 0.1,
+        blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     )
@@ -1982,9 +1998,9 @@ export function createFloatingIslandMesh(tex: SkyTextures, scale = 1, seed = 1) 
     const puff = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: tex.cloudPuff,
-        color: "#ffffff",
+        color: "#1e3a5f",
         transparent: true,
-        opacity: 0.34 + rng() * 0.14,
+        opacity: 0.28 + rng() * 0.12,
         depthWrite: false,
       }),
     )

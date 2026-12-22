@@ -146,7 +146,7 @@ export const GAME_PROFILES: Record<string, GameLobbyProfile> = {
     saveMode: "hybrid",
     sessionHint: "3–8 分钟",
     highlights: ["3D 空战射击", "三大主炮", "战舰 BOSS"],
-    guide: "驾驭三架流线金属翼艇进行 3D 追尾空战！自动连射主炮迎击前掠拦截机编队与重装双体炮艇，拾取火力/武器/护盾补给并灵活擦弹充能，释放双格 EMP 清屏星爆，决战晨曦、碧空与紫霞三境的巨型浮空战舰 BOSS。",
+    guide: "驾驭三架未来金属翼艇进行 3D 追尾空战！自动连射主炮迎击前掠拦截机编队与重装双体炮艇，拾取火力/武器/护盾补给并灵活擦弹充能，释放双格 EMP 清屏星爆，决战星轨夜航、量子霓城与苍穹裂隙三境的巨型浮空战舰 BOSS。",
     controls: "键盘 WASD / 方向键操控机动，Space / Shift 释放 EMP 清屏星爆；移动端支持单指滑动跟随并点按「EMP」按钮。",
     accent: "#0284c7",
     accentDark: "#38bdf8",
