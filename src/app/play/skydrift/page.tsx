@@ -40,6 +40,7 @@ const INIT_SNAP: SkySnapshot = {
   phase: "menu",
   craftId: "zephyr",
   biomeName: "星轨夜航",
+  stageTitle: "SECTOR 01 · 星轨夜航",
   stage: 1,
   score: 0,
   distance: 0,
@@ -56,6 +57,7 @@ const INIT_SNAP: SkySnapshot = {
   overdrive: 60,
   empActive: false,
   waveProgress: 0,
+  sectorBanner: "",
   bossActive: false,
   bossWarning: false,
   bossName: "",
@@ -292,6 +294,12 @@ export default function SkyDriftPage() {
                 </div>
               </div>
             )}
+
+            {snap.sectorBanner && (
+              <div className="mt-8 rounded-full border border-sky-300/45 bg-slate-950/62 px-5 py-1.5 font-mono text-xs font-black tracking-[0.22em] text-sky-100 shadow-lg shadow-sky-500/20 backdrop-blur-md sm:text-sm">
+                {snap.sectorBanner}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -358,7 +366,7 @@ export default function SkyDriftPage() {
                 星海巡航
               </h1>
               <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-white/92 sm:text-sm">
-                驾驭未来翼艇穿梭星轨夜航、量子霓城与苍穹裂隙，升级三大主炮、释放 EMP 星爆，决战巨型浮空战舰 BOSS。
+                驾驭未来翼艇穿梭星轨夜航、量子霓城、苍穹裂隙与渊海磁暴，迎击四类敌机编队与巨型浮空战舰 BOSS。
               </p>
             </div>
 

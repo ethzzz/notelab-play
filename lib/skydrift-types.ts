@@ -179,6 +179,7 @@ export interface SkySnapshot {
   phase: GamePhase
   craftId: CraftId
   biomeName: string
+  stageTitle: string
   stage: number
   score: number
   distance: number // 米
@@ -195,6 +196,7 @@ export interface SkySnapshot {
   overdrive: number // 0..100（每 50 可释放一次 EMP 清屏星爆，最多储存 2 次）
   empActive: boolean
   waveProgress: number // 0..1 当前空域距 BOSS 出现进度
+  sectorBanner: string // 新关卡开场横幅文案（为空时不显示）
   bossActive: boolean
   bossWarning: boolean
   bossName: string
