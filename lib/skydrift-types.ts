@@ -217,6 +217,8 @@ export interface SkyFinishSummary {
   rings: number
   kills: number
   bosses: number
+  grazes?: number
+  crits?: number
 }
 
 /** 航道可飞行包络范围（世界坐标单位） */

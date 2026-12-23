@@ -5,9 +5,11 @@ const MUTE_KEY = "skydrift-muted"
 const MIN_GAIN = 0.0001
 
 let ctx: AudioContext | null = null
+let noiseBuf: AudioBuffer | null = null
 let mutedCache: boolean | null = null
 let lastLaserAt = 0
 let lastHitAt = 0
+let lastLockAt = 0
 
 function getCtx(): AudioContext | null {
   if (typeof window === "undefined" || isSkyMuted()) return null
@@ -18,6 +20,55 @@ function getCtx(): AudioContext | null {
   }
   if (ctx.state === "suspended") ctx.resume().catch(() => {})
   return ctx
+}
+
+function getNoiseBuffer(c: AudioContext): AudioBuffer | null {
+  if (noiseBuf) return noiseBuf
+  try {
+    const len = Math.floor(c.sampleRate * 0.65)
+    const buf = c.createBuffer(1, len, c.sampleRate)
+    const data = buf.getChannelData(0)
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1
+    noiseBuf = buf
+    return buf
+  } catch {
+    return null
+  }
+}
+
+/** 滤波噪声爆发：为爆炸/激光/破甲提供真实电影级物理质感（脱离 8-bit 电子嘟声） */
+function noiseBurst(
+  dur: number,
+  fStart: number,
+  fEnd: number,
+  vol: number,
+  filterType: BiquadFilterType = "lowpass",
+  delay = 0,
+): void {
+  const c = getCtx()
+  if (!c) return
+  const buf = getNoiseBuffer(c)
+  if (!buf) return
+  try {
+    const t0 = c.currentTime + delay
+    const t1 = t0 + Math.max(0.025, dur)
+    const src = c.createBufferSource()
+    src.buffer = buf
+    const filter = c.createBiquadFilter()
+    filter.type = filterType
+    filter.Q.setValueAtTime(filterType === "bandpass" ? 2.2 : 1.0, t0)
+    filter.frequency.setValueAtTime(Math.max(40, fStart), t0)
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd), t1)
+    const gain = c.createGain()
+    gain.gain.setValueAtTime(MIN_GAIN, t0)
+    gain.gain.linearRampToValueAtTime(Math.max(MIN_GAIN, vol), t0 + 0.008)
+    gain.gain.exponentialRampToValueAtTime(MIN_GAIN, t1)
+    src.connect(filter)
+    filter.connect(gain)
+    gain.connect(c.destination)
+    src.start(t0)
+    src.stop(t1 + 0.02)
+  } catch { /* ignore */ }
 }
 
 export function isSkyMuted(): boolean {
@@ -58,36 +109,41 @@ function tone(freq: number, endFreq: number, dur: number, vol: number, type: Osc
   } catch { /* ignore */ }
 }
 
-/** 自动射击主炮（带节流避免高频刺耳） */
+/** 自动射击主炮（带瞬态噪声起振与节流，告别廉价电子音） */
 export function sfxLaser(weapon: "pulse" | "spread" | "rail"): void {
   const now = performance.now()
   if (now - lastLaserAt < 85) return
   lastLaserAt = now
   if (weapon === "pulse") {
-    tone(780, 260, 0.065, 0.024, "triangle", 0)
+    tone(760, 210, 0.068, 0.024, "triangle", 0)
+    noiseBurst(0.032, 3400, 900, 0.015, "highpass", 0)
   } else if (weapon === "spread") {
-    tone(560, 210, 0.075, 0.026, "sawtooth", 0)
+    tone(520, 140, 0.085, 0.028, "sawtooth", 0)
+    noiseBurst(0.065, 2100, 320, 0.032, "bandpass", 0)
   } else {
-    tone(1120, 420, 0.09, 0.024, "sine", 0)
+    tone(1180, 360, 0.095, 0.024, "sine", 0)
+    noiseBurst(0.04, 4800, 1600, 0.014, "highpass", 0)
   }
 }
 
-/** 命中敌机或 BOSS 装甲（清脆金属反馈） */
+/** 命中敌机或 BOSS 装甲（清脆金属爆裂反馈） */
 export function sfxEnemyHit(): void {
   const now = performance.now()
   if (now - lastHitAt < 60) return
   lastHitAt = now
-  tone(320, 140, 0.045, 0.022, "square", 0)
+  tone(310, 120, 0.04, 0.02, "square", 0)
+  noiseBurst(0.028, 2800, 1100, 0.016, "bandpass", 0)
 }
 
-/** 击毁敌机 */
+/** 击毁敌机（低通爆破轰鸣 + 金属撕裂声） */
 export function sfxEnemyExplode(heavy = false): void {
   if (heavy) {
-    tone(190, 52, 0.26, 0.085, "sawtooth", 0)
-    tone(360, 95, 0.18, 0.055, "triangle", 0.03)
+    noiseBurst(0.46, 1200, 95, 0.14, "lowpass", 0)
+    noiseBurst(0.18, 3200, 620, 0.06, "bandpass", 0.01)
+    tone(155, 38, 0.34, 0.09, "sawtooth", 0)
   } else {
-    tone(280, 75, 0.14, 0.06, "sawtooth", 0)
-    tone(520, 160, 0.09, 0.035, "triangle", 0.02)
+    noiseBurst(0.24, 1500, 140, 0.09, "lowpass", 0)
+    tone(240, 62, 0.16, 0.055, "sawtooth", 0)
   }
 }
 
@@ -98,12 +154,13 @@ export function sfxBossWarning(): void {
   tone(660, 220, 0.32, 0.08, "sawtooth", 0.68)
 }
 
-/** BOSS 战舰爆炸胜利音 */
+/** BOSS 战舰爆炸胜利音（双段深层震荡爆鸣 + 凯旋和弦） */
 export function sfxBossExplode(): void {
-  tone(160, 42, 0.55, 0.12, "sawtooth", 0)
-  tone(220, 55, 0.48, 0.1, "sawtooth", 0.14)
-  tone(330, 660, 0.24, 0.08, "triangle", 0.42)
-  tone(494, 988, 0.36, 0.085, "sine", 0.56)
+  noiseBurst(0.62, 1100, 68, 0.19, "lowpass", 0)
+  noiseBurst(0.54, 1800, 90, 0.14, "lowpass", 0.18)
+  tone(140, 32, 0.6, 0.13, "sawtooth", 0)
+  tone(330, 660, 0.24, 0.075, "triangle", 0.44)
+  tone(494, 988, 0.38, 0.085, "sine", 0.58)
 }
 
 /** 拾取火力/武器/护盾补给 */
@@ -115,9 +172,9 @@ export function sfxPowerup(): void {
 
 /** 释放 EMP 清屏星爆大招 */
 export function sfxEmpBomb(): void {
-  tone(120, 920, 0.22, 0.11, "sawtooth", 0)
-  tone(880, 72, 0.58, 0.12, "triangle", 0.12)
-  tone(240, 48, 0.62, 0.1, "sawtooth", 0.16)
+  tone(110, 960, 0.2, 0.1, "sawtooth", 0)
+  noiseBurst(0.56, 2600, 82, 0.16, "lowpass", 0.1)
+  tone(880, 62, 0.58, 0.11, "triangle", 0.12)
 }
 
 /** 穿过星环（音高随连击倍率阶梯上升） */
@@ -137,6 +194,15 @@ export function sfxCrystal(): void {
 /** 擦弹微音 */
 export function sfxGraze(): void {
   tone(1320, 1760, 0.045, 0.02, "sine", 0)
+  noiseBurst(0.035, 5200, 2600, 0.015, "highpass", 0)
+}
+
+/** 锁定新目标轻脆嘀声 */
+export function sfxLockOn(): void {
+  const now = performance.now()
+  if (now - lastLockAt < 210) return
+  lastLockAt = now
+  tone(1760, 2240, 0.032, 0.012, "sine", 0)
 }
 
 /** 开启星轨氮气冲刺 */
@@ -146,14 +212,15 @@ export function sfxBoost(): void {
 
 /** 霸体撞碎障碍 */
 export function sfxSmash(): void {
-  tone(260, 95, 0.16, 0.075, "sawtooth", 0)
-  tone(520, 220, 0.12, 0.045, "triangle", 0.02)
+  noiseBurst(0.24, 1600, 180, 0.1, "lowpass", 0)
+  tone(260, 95, 0.16, 0.07, "sawtooth", 0)
 }
 
 /** 护盾受击 */
 export function sfxCrash(): void {
-  tone(190, 62, 0.3, 0.11, "sawtooth", 0)
-  tone(120, 48, 0.36, 0.09, "triangle", 0.05)
+  noiseBurst(0.32, 950, 90, 0.14, "lowpass", 0)
+  tone(185, 54, 0.32, 0.11, "sawtooth", 0)
+  tone(120, 44, 0.38, 0.09, "triangle", 0.05)
 }
 
 /** 游戏开始 */

@@ -71,12 +71,18 @@ import {
   sfxGraze,
   sfxLaser,
   sfxLaunch,
+  sfxLockOn,
   sfxPowerup,
   sfxRing,
   sfxSmash,
   startSkyBgm,
   stopSkyBgm,
 } from "./skydrift-audio"
+import {
+  SkyDriftHudCanvas,
+  type FloatingCallout,
+  type HudLockInfo,
+} from "./skydrift-hud-canvas"
 
 interface GateItem {
   group: THREE.Group
@@ -365,6 +371,8 @@ export class SkyDriftEngine {
   private rings = 0
   private kills = 0
   private bosses = 0
+  private grazes = 0
+  private crits = 0
   private stage = 1
   private shield = 4
   private maxShield = 4
@@ -388,11 +396,22 @@ export class SkyDriftEngine {
   private toastTimer = 0
   private toastText = ""
   private slowMoTimer = 0
+  private hitStopTimer = 0
   private craftSwitchTimer = 0
   private fireRecoil = 0
   private lastEmpCharges = 1
   private squadPatternIdx = 0
   private bossSparkCd = 0
+  private critPopupCd = 0
+  private grazeFlash = 0
+  private hitFlash = 0
+  private lastLockKey = ""
+  private menuParallaxX = 0
+  private menuParallaxY = 0
+  private hudOverlay: SkyDriftHudCanvas | null = null
+  private callouts: FloatingCallout[] = []
+  private activeLock: HudLockInfo | null = null
+  private vLockWorld = new THREE.Vector3()
   private ringZCursor = -85
   private lastSnapAt = 0
 
@@ -725,6 +744,28 @@ export class SkyDriftEngine {
     this.pointerActive = false
   }
 
+  /** 绑定零 React 重渲染的 2D 矢量战术 HUD 叠加画布 */
+  public attachHudCanvas(canvas: HTMLCanvasElement | null): void {
+    if (!canvas) {
+      this.hudOverlay = null
+      return
+    }
+    this.hudOverlay = new SkyDriftHudCanvas(canvas)
+    this.hudOverlay.resize(this.container.clientWidth || 1, this.container.clientHeight || 1)
+    this.reticle.group.visible = false
+  }
+
+  /** 机库鼠标悬停微视差（仿 War Thunder / Armored Core 自由端详战机） */
+  public setMenuParallax(nx: number, ny: number): void {
+    this.menuParallaxX = THREE.MathUtils.clamp(nx, -1, 1)
+    this.menuParallaxY = THREE.MathUtils.clamp(ny, -1, 1)
+  }
+
+  private pushCallout(world: THREE.Vector3, text: string, color: string, scale = 1, maxLife = 0.85): void {
+    if (this.callouts.length >= 18) this.callouts.shift()
+    this.callouts.push({ world: world.clone(), text, color, life: maxLife, maxLife, scale })
+  }
+
   /** 根据画布宽高比自适应 FOV，确保竖屏手机不会裁切机翼与两侧弹幕航道 */
   private calcAspectFov(baseFov: number): number {
     const aspect = this.camera.aspect || 1.6
@@ -784,6 +825,9 @@ export class SkyDriftEngine {
     }
     this.enemyBullets = []
     this.score += clearedBullets * 25
+    if (clearedBullets > 0) {
+      this.pushCallout(new THREE.Vector3(this.px, this.py + 2.2, -10), `EMP WIPE ×${clearedBullets}`, "#7dd3fc", 1.2, 1.05)
+    }
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i]
@@ -850,7 +894,9 @@ export class SkyDriftEngine {
 
     this.px = 0; this.py = 5.4; this.vx = 0; this.vy = 0; this.bank = 0; this.pitch = 0
     this.speed = 34; this.distance = 0; this.score = 0; this.combo = 0; this.bestCombo = 0
-    this.rings = 0; this.kills = 0; this.bosses = 0
+    this.rings = 0; this.kills = 0; this.bosses = 0; this.grazes = 0; this.crits = 0
+    this.callouts = []; this.activeLock = null; this.lastLockKey = ""
+    this.grazeFlash = 0; this.hitFlash = 0; this.hitStopTimer = 0; this.critPopupCd = 0
     this.maxShield = spec.maxShield + bonus.extraShield; this.shield = this.maxShield
     this.weapon = spec.startWeapon
     this.weaponLevel = Math.min(3, Math.max(1, Math.ceil(this.stage / 2)))
@@ -875,7 +921,7 @@ export class SkyDriftEngine {
     this.glider.wingTipR.getWorldPosition(this.tipWorldR)
     this.trailL.reset(this.tipWorldL)
     this.trailR.reset(this.tipWorldR)
-    this.reticle.group.visible = true
+    this.reticle.group.visible = !this.hudOverlay
 
     this.spawnRingAndCrystals(-76, true)
     const starterKind = cfg.lightPool[0]
@@ -914,6 +960,7 @@ export class SkyDriftEngine {
     if (this.boss) { this.scene.remove(this.boss.rig.group); disposeObjectTree(this.boss.rig.group); this.boss = null }
     this.gates = []; this.crystals = []; this.hazards = []; this.enemies = []
     this.pickups = []; this.playerBullets = []; this.enemyBullets = []; this.particles = []; this.blastRings = []; this.debris = []
+    this.callouts = []; this.activeLock = null
   }
 
   private spawnRingAndCrystals(z: number, isStarter = false): void {
@@ -1123,20 +1170,35 @@ export class SkyDriftEngine {
     })
   }
 
-  private findBestAimTarget(): { x: number; y: number; z: number } | null {
-    let best: { x: number; y: number; z: number } | null = null
+  private findBestAimTarget(): { x: number; y: number; z: number; key?: string; label?: string; hpRatio?: number; isBoss?: boolean } | null {
+    let best: { x: number; y: number; z: number; key?: string; label?: string; hpRatio?: number; isBoss?: boolean } | null = null
     let bestScore = Infinity
     for (const e of this.enemies) {
       if (e.z > -3 || e.z < -78) continue
       const lateral = Math.hypot(e.x - this.px, e.y - this.py)
       if (lateral > 7.5) continue
       const sc = lateral * 2.2 + Math.abs(e.z) * 0.18
-      if (sc < bestScore) { bestScore = sc; best = { x: e.x, y: e.y, z: e.z } }
+      if (sc < bestScore) {
+        bestScore = sc
+        best = {
+          x: e.x, y: e.y, z: e.z,
+          key: `e-${e.id}`,
+          label: ENEMY_ARCHETYPES[e.kind].name.slice(0, 4),
+          hpRatio: e.maxHp > 0 ? e.hp / e.maxHp : 1,
+          isBoss: false,
+        }
+      }
     }
     if (this.boss && this.boss.z > -52) {
       const lateral = Math.hypot(this.boss.x - this.px, this.boss.y - 0.1 - this.py)
       if (lateral < 9.5 && lateral * 1.9 + Math.abs(this.boss.z + 4.35) * 0.15 < bestScore) {
-        best = { x: this.boss.x, y: this.boss.y - 0.1, z: this.boss.z + 4.35 }
+        best = {
+          x: this.boss.x, y: this.boss.y - 0.1, z: this.boss.z + 4.35,
+          key: "boss",
+          label: "CORE LOCK",
+          hpRatio: this.boss.maxHp > 0 ? this.boss.hp / this.boss.maxHp : 1,
+          isBoss: true,
+        }
       }
     }
     return best
@@ -1149,10 +1211,13 @@ export class SkyDriftEngine {
     this.kills += 1
     this.combo += 1
     this.bestCombo = Math.max(this.bestCombo, this.combo)
-    this.score += e.scoreValue * Math.min(8, Math.max(1, Math.floor(1 + this.combo * 0.25)))
+    const gained = e.scoreValue * Math.min(8, Math.max(1, Math.floor(1 + this.combo * 0.25)))
+    this.score += gained
     this.gainOverdrive(arch.overdriveGain)
     this.shake = Math.max(this.shake, heavy ? 0.58 : 0.22)
+    if (heavy) this.hitStopTimer = Math.max(this.hitStopTimer, 0.032)
     const burstColor = e.kind === "bomber" ? "#f97316" : e.kind === "lancer" || e.kind === "weaver" ? "#2dd4bf" : e.kind === "viper" ? "#e879f9" : "#fb7185"
+    this.pushCallout(new THREE.Vector3(e.x, e.y + 1.0, e.z), `+${gained}`, heavy ? "#fde047" : "#f8fafc", heavy ? 1.25 : 0.96, heavy ? 1.0 : 0.72)
     this.spawnBurst(new THREE.Vector3(e.x, e.y, e.z), burstColor, heavy ? 26 : 16, heavy ? 17 : 13)
     if (heavy) {
       this.spawnBlastRing(new THREE.Vector3(e.x, e.y, e.z), burstColor, 7.8, 0.45)
@@ -1172,7 +1237,9 @@ export class SkyDriftEngine {
     if (this.boss.phase === 1 && this.boss.hp <= this.boss.maxHp * 0.5) {
       this.boss.phase = 2
       this.shake = Math.max(this.shake, 0.95)
+      this.hitStopTimer = 0.045
       this.slowMoTimer = 0.22
+      this.pushCallout(new THREE.Vector3(this.boss.x, this.boss.y + 3.2, this.boss.z + 2), "ARMOR BREAK!", "#fbbf24", 1.5, 1.35)
       this.showToast("战舰破甲 · 进入狂暴阶段！")
       this.spawnBurst(new THREE.Vector3(this.boss.x, this.boss.y, this.boss.z + 3), "#fbbf24", 30, 18)
       this.spawnBlastRing(new THREE.Vector3(this.boss.x, this.boss.y, this.boss.z + 3.5), "#fbbf24", 16, 0.65)
@@ -1233,6 +1300,8 @@ export class SkyDriftEngine {
     this.combo = 0
     this.invulnTimer = 1.7 + calcUpgradeBonuses(this.upgrades).extraInvuln
     this.shake = 1.15
+    this.hitFlash = 1.0
+    this.hitStopTimer = 0.045
     this.spawnBurst(new THREE.Vector3(this.px, this.py, 0), "#f43f5e", 26, 16)
     sfxCrash()
     if (this.shield <= 0) {
@@ -1246,6 +1315,7 @@ export class SkyDriftEngine {
         stage: this.stage, startStage: this.selectedStartStage,
         clearedStages: Array.from(this.runClearedStages).sort((a, b) => a - b),
         bestCombo: this.bestCombo, rings: this.rings, kills: this.kills, bosses: this.bosses,
+        grazes: this.grazes, crits: this.crits,
       })
       return true
     }
@@ -1413,6 +1483,7 @@ export class SkyDriftEngine {
     this.camera.fov = this.calcAspectFov(this.phase === "menu" || this.phase === "gameover" ? 48 : 58)
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h)
+    this.hudOverlay?.resize(w, h)
     if (this.composer && this.bloomPass) {
       this.composer.setSize(w, h)
       this.bloomPass.setSize(Math.max(120, Math.floor(w * 0.5)), Math.max(90, Math.floor(h * 0.5)))
@@ -1425,17 +1496,38 @@ export class SkyDriftEngine {
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastNow) / 1000))
     this.lastNow = now
     if (this.phase !== "paused") {
-      let timeScale = 1.0
-      if (this.slowMoTimer > 0) {
-        this.slowMoTimer = Math.max(0, this.slowMoTimer - dt)
-        timeScale = 0.28 + (1 - Math.min(1, this.slowMoTimer / 0.58)) * 0.72
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer = Math.max(0, this.hitStopTimer - dt)
+      } else {
+        let timeScale = 1.0
+        if (this.slowMoTimer > 0) {
+          this.slowMoTimer = Math.max(0, this.slowMoTimer - dt)
+          timeScale = 0.28 + (1 - Math.min(1, this.slowMoTimer / 0.58)) * 0.72
+        }
+        const scaledDt = dt * timeScale
+        this.time += scaledDt
+        this.step(scaledDt)
       }
-      const scaledDt = dt * timeScale
-      this.time += scaledDt
-      this.step(scaledDt)
     }
     if (this.composer) this.composer.render()
     else this.renderer.render(this.scene, this.camera)
+    if (this.hudOverlay) {
+      const { scene } = resolveStageConfig(this.stage)
+      this.hudOverlay.render({
+        phase: this.phase,
+        camera: this.camera,
+        speedKmh: this.speed * 11.5,
+        altitudeM: 1200 + this.py * 85,
+        bankRad: this.bank,
+        pitchRad: this.pitch,
+        accentHex: scene.accentGlow,
+        empActive: this.empTimer > 0,
+        grazeFlash: this.grazeFlash,
+        hitFlash: this.hitFlash,
+        lock: this.activeLock,
+        callouts: this.callouts,
+      }, this.time)
+    }
   }
 
   private step(dt: number): void {
@@ -1457,8 +1549,8 @@ export class SkyDriftEngine {
       const isPortrait = this.camera.aspect < 0.85
       const baseDist = isPortrait ? 11.4 : 9.2
       const camDist = baseDist - Math.sin(sw * Math.PI) * (isPortrait ? 0.9 : 1.45)
-      const camAngle = Math.sin(this.time * 0.24) * 0.46
-      const camY = hoverY + (isPortrait ? 2.55 : 2.15) + Math.cos(this.time * 0.32) * 0.28
+      const camAngle = Math.sin(this.time * 0.24) * 0.4 + this.menuParallaxX * 0.32
+      const camY = hoverY + (isPortrait ? 2.55 : 2.05) + Math.cos(this.time * 0.32) * 0.22 - this.menuParallaxY * 0.85
       this.camera.position.lerp(this.vCamTarget.set(Math.sin(camAngle) * camDist, camY, Math.cos(camAngle) * camDist), 0.08)
       this.camera.lookAt(0, hoverY + 0.05, -0.5)
       this.camera.rotation.z = 0
@@ -1483,6 +1575,13 @@ export class SkyDriftEngine {
     if (this.rapidTimer > 0) this.rapidTimer = Math.max(0, this.rapidTimer - dt)
     if (this.sectorBannerTimer > 0) this.sectorBannerTimer = Math.max(0, this.sectorBannerTimer - dt)
     if (this.toastTimer > 0) this.toastTimer = Math.max(0, this.toastTimer - dt)
+    if (this.critPopupCd > 0) this.critPopupCd = Math.max(0, this.critPopupCd - dt)
+    if (this.grazeFlash > 0) this.grazeFlash = Math.max(0, this.grazeFlash - dt * 3.4)
+    if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - dt * 2.6)
+    for (let i = this.callouts.length - 1; i >= 0; i--) {
+      this.callouts[i].life -= dt
+      if (this.callouts[i].life <= 0) this.callouts.splice(i, 1)
+    }
     this.shake = Math.max(0, this.shake - dt * 2.8)
 
     this.overdrive = Math.min(100, this.overdrive + dt * 2.6 * spec.boostRate * calcUpgradeBonuses(this.upgrades).boostMult)
@@ -1542,11 +1641,24 @@ export class SkyDriftEngine {
 
     const aimTarget = this.findBestAimTarget()
     if (aimTarget) {
+      if (aimTarget.key && aimTarget.key !== this.lastLockKey) {
+        this.lastLockKey = aimTarget.key
+        sfxLockOn()
+      }
+      this.vLockWorld.set(aimTarget.x, aimTarget.y, aimTarget.z + 1.0)
+      this.activeLock = {
+        world: this.vLockWorld,
+        label: aimTarget.label ?? "LOCK",
+        hpRatio: aimTarget.hpRatio ?? 1,
+        isBoss: Boolean(aimTarget.isBoss),
+      }
       this.reticle.group.position.lerp(this.vReticleTarget.set(aimTarget.x, aimTarget.y, aimTarget.z + 1.2), dt * 14)
       this.reticle.group.rotation.z += dt * 2.2
       this.reticle.mat.color.set("#fb7185"); this.reticle.mat.opacity = 0.88
       this.reticle.group.scale.setScalar(1.0 + Math.sin(this.time * 14) * 0.08)
     } else {
+      this.lastLockKey = ""
+      this.activeLock = null
       this.reticle.group.position.lerp(this.vReticleTarget.set(this.px, this.py, -32), dt * 10)
       this.reticle.group.rotation.z += dt * 0.6
       this.reticle.mat.color.set("#7dd3fc"); this.reticle.mat.opacity = 0.48
@@ -1670,6 +1782,7 @@ export class SkyDriftEngine {
               h.broken = true; this.score += 140
               this.gainOverdrive(5)
               const hp = new THREE.Vector3(h.x, h.y, h.z)
+              this.pushCallout(hp, "BREAK +140", "#fb923c", 1.05, 0.8)
               this.spawnBurst(hp, "#fb923c", 16, 15)
               this.spawnArmorShards(hp, "#1e293b", "#fb7185", 5)
               sfxEnemyExplode(false)
@@ -1687,6 +1800,13 @@ export class SkyDriftEngine {
           if (!b.hitIds.has(bid)) {
             b.hitIds.add(bid)
             this.damageBoss(inCore ? b.dmg * 1.25 : b.dmg * 0.85)
+            if (inCore) {
+              this.crits += 1
+              if (this.critPopupCd <= 0) {
+                this.critPopupCd = 0.28
+                this.pushCallout(b.pos, "CRIT", "#fde047", 1.08, 0.55)
+              }
+            }
             this.spawnBurst(b.pos, inCore ? "#fffbeb" : "#fb923c", 3, 8); sfxEnemyHit()
           }
           remove = true
@@ -1905,8 +2025,11 @@ export class SkyDriftEngine {
         if (d < 1.18) { this.scene.remove(eb.group); this.enemyBullets.splice(i, 1); if (this.hitPlayer(sceneName)) return true; continue }
         else if (!eb.grazed && d < 2.35) {
           eb.grazed = true
+          this.grazes += 1
           this.score += 45
+          this.grazeFlash = 0.85
           this.gainOverdrive(4.5)
+          this.pushCallout(eb.pos, "GRAZE +45", "#7dd3fc", 0.9, 0.6)
           this.spawnBurst(eb.pos.clone(), "#7dd3fc", 6, 9)
           sfxGraze()
         }
@@ -1957,6 +2080,7 @@ export class SkyDriftEngine {
         this.rapidTimer = 3.5; this.gainOverdrive(15)
         this.score += 180 * Math.min(8, this.combo); this.waveTimer = 0.36
         g.innerMat.emissive.set("#34d399"); g.innerMat.color.set("#a7f3d0"); g.portalUniforms.uColor.value.set("#34d399")
+        this.pushCallout(new THREE.Vector3(g.x, g.y + 1.4, -2), `RING ×${this.combo}`, "#34d399", 1.15, 0.85)
         this.spawnBurst(new THREE.Vector3(g.x, g.y, 0), "#7dd3fc", 16, 14); sfxRing(this.combo)
         this.showToast("星环充能 · 射速激增！", 1.25)
       }
@@ -2117,6 +2241,8 @@ export class SkyDriftEngine {
   public dispose(): void {
     this.disposed = true
     stopSkyBgm()
+    this.hudOverlay?.clear()
+    this.hudOverlay = null
     cancelAnimationFrame(this.rafId)
     this.ro.disconnect()
     window.removeEventListener("keydown", this.onKeyDown)
