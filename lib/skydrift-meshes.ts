@@ -373,11 +373,12 @@ export function createCloudOcean() {
           float flash = pow(max(0.0, sin(uTime * 3.1 + flashPhase)), 18.0);
           col += uAccentGlow * stormCell * flash * 0.55 * nearFade;
         } else {
-          // 4. 恒星日冕：暗金黑曜尘海 + 奔涌的黄金日冕等离子弧带
-          float band = smoothstep(0.62, 0.98, sin(vWorldXZ.x * 0.06 + detail * 5.2 - uTime * 0.45) * 0.5 + 0.5);
-          vec3 corona = mix(vec3(0.75, 0.28, 0.04), uAccentGlow, band * 0.85);
-          col += corona * band * (0.28 + smoothstep(0.45, 0.9, vHeight) * 0.42) * nearFade;
-          col += vec3(1.0, 0.85, 0.38) * smoothstep(0.78, 0.99, detail * vHeight) * 0.22;
+          // 4. 恒星日冕：沉稳暗金黑曜尘海 + 柔和流动的琥珀日冕波纹（避免高对比黄斑干扰弹幕视线）
+          float flow = noise2(vWorldXZ * 0.032 + vec2(uTime * 0.05, -uTime * 0.03));
+          float band = smoothstep(0.45, 0.92, sin(vWorldXZ.x * 0.028 + vWorldXZ.y * 0.018 + flow * 2.4 - uTime * 0.25) * 0.5 + 0.5);
+          vec3 corona = mix(vec3(0.56, 0.22, 0.05), uAccentGlow * 0.72, band * 0.6);
+          col += corona * band * (0.14 + smoothstep(0.38, 0.92, vHeight) * 0.2) * nearFade;
+          col += vec3(0.95, 0.68, 0.24) * smoothstep(0.72, 0.99, detail * vHeight) * 0.12;
         }
 
         float fogFactor = smoothstep(66.0, 212.0, vDist);
@@ -1328,12 +1329,22 @@ export function createSolarRingMesh(tex: SkyTextures, scale = 1, seed = 1, accen
     haloRing.add(holder)
   }
 
-  const sunCore = new THREE.Mesh(new THREE.SphereGeometry(1.55, 22, 16), new THREE.MeshBasicMaterial({ color: "#fef9c3" }))
+  // 立体日冕等离子核（中心金白渐变为外沿熔橙，取代扁平白球）+ 内环约束圈
+  const sunCoreMat = new THREE.ShaderMaterial({
+    uniforms: { uCore: { value: new THREE.Color("#fef08a") }, uEdge: { value: new THREE.Color(accentHex) } },
+    vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
+    fragmentShader: `uniform vec3 uCore; uniform vec3 uEdge; varying vec3 vN; varying vec3 vV; void main(){ float f=clamp(dot(normalize(vN),normalize(vV)),0.0,1.0); vec3 c=mix(uEdge*0.75, uCore, pow(f,1.4)); gl_FragColor=vec4(c, 0.94); }`,
+    transparent: true,
+  })
+  const sunCore = new THREE.Mesh(new THREE.SphereGeometry(1.12, 24, 18), sunCoreMat)
   group.add(sunCore)
+  const cageRing = new THREE.Mesh(new THREE.TorusGeometry(2.15, 0.06, 8, 36), goldMat)
+  cageRing.rotation.x = Math.PI * 0.36; cageRing.rotation.y = 0.5
+  haloRing.add(cageRing)
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false,
+    map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false,
   }))
-  halo.scale.set(9.2, 9.2, 1); group.add(halo)
+  halo.scale.set(7.6, 7.6, 1); group.add(halo)
 
   group.scale.setScalar(scale)
   return { group, beaconCrystal: sunCore, satellites: [haloRing] }

@@ -80,7 +80,7 @@ export const SCENES: Record<SceneId, SceneConfig> = {
     planetColor: "#1d527d",
     planetRingColor: "#7dd3fc",
     planetGlowColor: "#38bdf8",
-    planetPos: [-35, 34, -210],
+    planetPos: [-34, 24, -228],
     planetRingTilt: 0.41,
     bloomStrength: 0.29,
     propWeights: [
@@ -123,7 +123,7 @@ export const SCENES: Record<SceneId, SceneConfig> = {
     planetColor: "#581c87",
     planetRingColor: "#f472b6",
     planetGlowColor: "#e879f9",
-    planetPos: [35, 33, -215],
+    planetPos: [34, 23, -232],
     planetRingTilt: 0.34,
     bloomStrength: 0.33,
     propWeights: [
@@ -166,7 +166,7 @@ export const SCENES: Record<SceneId, SceneConfig> = {
     planetColor: "#7c2d12",
     planetRingColor: "#fdba74",
     planetGlowColor: "#f97316",
-    planetPos: [-32, 32, -206],
+    planetPos: [-30, 22, -224],
     planetRingTilt: 0.46,
     bloomStrength: 0.32,
     propWeights: [
@@ -209,7 +209,7 @@ export const SCENES: Record<SceneId, SceneConfig> = {
     planetColor: "#0f766e",
     planetRingColor: "#5eead4",
     planetGlowColor: "#14b8a6",
-    planetPos: [32, 35, -215],
+    planetPos: [32, 24, -232],
     planetRingTilt: 0.37,
     bloomStrength: 0.31,
     propWeights: [
@@ -252,7 +252,7 @@ export const SCENES: Record<SceneId, SceneConfig> = {
     planetColor: "#b45309",
     planetRingColor: "#fde047",
     planetGlowColor: "#f59e0b",
-    planetPos: [-18, 37, -216],
+    planetPos: [-16, 25, -234],
     planetRingTilt: 0.28,
     bloomStrength: 0.34,
     propWeights: [

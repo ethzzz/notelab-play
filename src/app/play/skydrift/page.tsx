@@ -538,7 +538,7 @@ export default function SkyDriftPage() {
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/48 p-4 backdrop-blur-sm">
           <div className="w-full max-w-xs rounded-2xl border border-white/25 bg-slate-950/78 p-6 text-center text-white shadow-2xl backdrop-blur-xl">
             <h2 className="text-xl font-black">空战已暂停</h2>
-            <p className="mt-1 text-xs text-white/70">WASD / 方向键 / 触控拖拽机动 · Space 释放 EMP 清屏</p>
+            <p className="mt-1 whitespace-nowrap text-xs text-white/70">WASD / 方向键 / 触控机动 · Space 清屏</p>
             <div className="mt-5 flex flex-col gap-2">
               <button
                 type="button"
