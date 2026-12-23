@@ -389,6 +389,8 @@ export class SkyDriftEngine {
 
   private onSnapshot: (s: SkySnapshot) => void
   private onFinish: (sum: SkyFinishSummary) => void
+  private onBossClear?: (sectorIdx: number) => void
+  private runClearedStages = new Set<number>()
   private ro: ResizeObserver
 
   // 场景色插值缓存
@@ -415,11 +417,13 @@ export class SkyDriftEngine {
     initialCraft: CraftId,
     onSnapshot: (s: SkySnapshot) => void,
     onFinish: (sum: SkyFinishSummary) => void,
+    onBossClear?: (sectorIdx: number) => void,
   ) {
     this.container = container
     this.craftId = initialCraft
     this.onSnapshot = onSnapshot
     this.onFinish = onFinish
+    this.onBossClear = onBossClear
 
     const isNarrow = window.innerWidth < 768
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" })
@@ -778,8 +782,19 @@ export class SkyDriftEngine {
     else if (this.phase === "paused") { this.phase = "playing"; this.lastNow = performance.now(); this.emitSnapshot(true) }
   }
 
+  /** 页面切后台或失焦时自动暂停，防止玩家后台阵亡 */
+  public pauseIfPlaying(): void {
+    if (this.phase === "playing") {
+      this.endTouchDrag()
+      this.keys.clear()
+      this.phase = "paused"
+      this.emitSnapshot(true)
+    }
+  }
+
   public startRun(stageOverride?: number): void {
     this.clearDynamicEntities()
+    this.runClearedStages.clear()
     const spec = CRAFT_SPECS[this.craftId]
     const startStage = stageOverride ?? this.selectedStartStage
     this.stage = Math.max(1, startStage)
@@ -1124,6 +1139,9 @@ export class SkyDriftEngine {
       this.boss = null
 
       const bonus = 2500 * this.stage
+      const clearedSector = ((this.stage - 1) % 5) + 1
+      this.runClearedStages.add(clearedSector)
+      this.onBossClear?.(clearedSector)
       this.bosses += 1
       this.score += bonus
       this.shield = Math.min(this.maxShield, this.shield + 1)
@@ -1162,7 +1180,9 @@ export class SkyDriftEngine {
       this.emitSnapshot(true, sceneName)
       this.onFinish({
         craftId: this.craftId, score: Math.round(this.score), distance: Math.round(this.distance),
-        stage: this.stage, bestCombo: this.bestCombo, rings: this.rings, kills: this.kills, bosses: this.bosses,
+        stage: this.stage, startStage: this.selectedStartStage,
+        clearedStages: Array.from(this.runClearedStages).sort((a, b) => a - b),
+        bestCombo: this.bestCombo, rings: this.rings, kills: this.kills, bosses: this.bosses,
       })
       return true
     }

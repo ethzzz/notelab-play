@@ -15,6 +15,7 @@ import {
   Shield,
   Skull,
   Sparkles,
+  Star,
   Trophy,
   Volume2,
   VolumeX,
@@ -33,9 +34,29 @@ import {
   type SkyFinishSummary,
   type SkySnapshot,
 } from "@play/lib/skydrift-types"
-import { isSkyMuted, setSkyMuted } from "@play/lib/skydrift-audio"
+import { isSkyMuted, setSkyMuted, sfxUiConfirm, sfxUiSelect } from "@play/lib/skydrift-audio"
 import { blankSkySave, loadSkySave, saveSkySave, type SkyDriftSave } from "@play/lib/skydrift-save"
 import { SCENES, SCENE_ORDER } from "@play/lib/skydrift-scenes"
+
+interface FinishView extends SkyFinishSummary {
+  newBest: boolean
+  newBestScore: boolean
+  newBestKills: boolean
+  newBestSector: boolean
+}
+
+function calcFlightRank(sum: SkyFinishSummary): { grade: string; label: string; colorClass: string } {
+  if (sum.score >= 45000 || sum.bosses >= 2) {
+    return { grade: "S", label: "苍穹王牌", colorClass: "from-amber-300 via-yellow-400 to-orange-500 text-slate-950 shadow-amber-400/45" }
+  }
+  if (sum.score >= 16000 || sum.bosses >= 1 || sum.kills >= 30) {
+    return { grade: "A", label: "星际突击", colorClass: "from-fuchsia-400 via-purple-500 to-cyan-400 text-white shadow-purple-500/40" }
+  }
+  if (sum.score >= 5000 || sum.kills >= 10) {
+    return { grade: "B", label: "巡航猎手", colorClass: "from-sky-400 to-blue-500 text-white shadow-sky-500/35" }
+  }
+  return { grade: "C", label: "见习飞手", colorClass: "from-slate-500 to-slate-600 text-white shadow-slate-500/20" }
+}
 
 const INIT_SNAP: SkySnapshot = {
   phase: "menu",
@@ -77,7 +98,7 @@ export default function SkyDriftPage() {
   const [craft, setCraft] = useState<CraftId>("zephyr")
   const [sector, setSector] = useState(1)
   const [save, setSave] = useState<SkyDriftSave>(blankSkySave())
-  const [finish, setFinish] = useState<(SkyFinishSummary & { newBest: boolean }) | null>(null)
+  const [finish, setFinish] = useState<FinishView | null>(null)
   const [muted, setMuted] = useState(false)
   const [touchHintVisible, setTouchHintVisible] = useState(true)
 
@@ -94,11 +115,37 @@ export default function SkyDriftPage() {
     return () => { alive = false }
   }, [])
 
+  const handleBossClear = useCallback((sectorIdx: number) => {
+    const prev = saveRef.current
+    if (prev.sectorCleared.includes(sectorIdx)) return
+    const nextCleared = [...prev.sectorCleared, sectorIdx].sort((a, b) => a - b)
+    const next: SkyDriftSave = {
+      ...prev,
+      version: 3,
+      sectorCleared: nextCleared,
+      updatedAt: Date.now(),
+    }
+    saveRef.current = next
+    setSave(next)
+    saveSkySave(next).catch(() => {})
+  }, [])
+
   const handleFinish = useCallback((sum: SkyFinishSummary) => {
     const prev = saveRef.current
-    const newBest = sum.score > prev.bestScore || sum.kills > prev.bestKills
+    const startKey = String(Math.max(1, Math.min(5, sum.startStage ?? 1)))
+    const prevSectorBest = prev.sectorBestScore[startKey] ?? 0
+    const newBestScore = sum.score > prev.bestScore
+    const newBestKills = sum.kills > prev.bestKills
+    const newBestSector = sum.score > prevSectorBest && sum.score > 0
+    const clearedSet = new Set<number>(prev.sectorCleared)
+    for (const c of sum.clearedStages ?? []) {
+      if (c >= 1 && c <= 5) clearedSet.add(c)
+    }
+    const nextSectorBest = { ...prev.sectorBestScore }
+    if (sum.score > prevSectorBest) nextSectorBest[startKey] = sum.score
+
     const next: SkyDriftSave = {
-      version: 2,
+      version: 3,
       runs: prev.runs + 1,
       bestScore: Math.max(prev.bestScore, sum.score),
       bestDist: Math.max(prev.bestDist, sum.distance),
@@ -108,11 +155,19 @@ export default function SkyDriftPage() {
       bestStage: Math.max(prev.bestStage, sum.stage),
       totalKills: prev.totalKills + sum.kills,
       totalBosses: prev.totalBosses + sum.bosses,
+      sectorCleared: Array.from(clearedSet).sort((a, b) => a - b),
+      sectorBestScore: nextSectorBest,
       updatedAt: Date.now(),
     }
     saveRef.current = next
     setSave(next)
-    setFinish({ ...sum, newBest })
+    setFinish({
+      ...sum,
+      newBest: newBestScore || newBestKills || newBestSector,
+      newBestScore,
+      newBestKills,
+      newBestSector,
+    })
     saveSkySave(next).catch(() => {})
     track("game_over", {
       game_code: GAME_CODE,
@@ -124,17 +179,22 @@ export default function SkyDriftPage() {
     })
   }, [])
 
-  // 挂载 Three.js 引擎
+  // 挂载 Three.js 引擎 + 切后台自动暂停保护
   useEffect(() => {
     const el = stageRef.current
     if (!el) return
-    const engine = new SkyDriftEngine(el, "zephyr", setSnap, handleFinish)
+    const engine = new SkyDriftEngine(el, "zephyr", setSnap, handleFinish, handleBossClear)
     engineRef.current = engine
+    const onVis = () => {
+      if (document.hidden) engine.pauseIfPlaying()
+    }
+    document.addEventListener("visibilitychange", onVis)
     return () => {
+      document.removeEventListener("visibilitychange", onVis)
       engine.dispose()
       engineRef.current = null
     }
-  }, [handleFinish])
+  }, [handleFinish, handleBossClear])
 
   // 相对拖拽操控（手机单指/鼠标按住任意处拖动，避免手指遮挡战机与跳点）
   const pointerCoords = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -148,28 +208,35 @@ export default function SkyDriftPage() {
   }
 
   const pickCraft = (id: CraftId) => {
+    if (id !== craft) sfxUiSelect()
     setCraft(id)
     engineRef.current?.setCraft(id)
   }
 
-  const pickSector = (stageNum: number) => {
+  const pickSector = useCallback((stageNum: number) => {
+    if (stageNum !== sector) sfxUiSelect()
     setSector(stageNum)
     engineRef.current?.previewStage(stageNum)
-  }
+  }, [sector])
 
   const startGame = useCallback(() => {
+    sfxUiConfirm()
     setFinish(null)
     engineRef.current?.startRun(sector)
     track("game_start", { game_code: GAME_CODE, craft, stage: sector })
   }, [craft, sector])
 
-  // 快捷启动与重开：菜单态 Enter 出击，结算态 R 再次出击
+  // 快捷启动、选关与重开：菜单态 1-5 预览战区 / Enter 出击，结算态 R 再次出击
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
-      if (snap.phase === "menu" && k === "enter") {
-        e.preventDefault()
-        startGame()
+      if (snap.phase === "menu") {
+        if (k === "enter") {
+          e.preventDefault()
+          startGame()
+        } else if (["1", "2", "3", "4", "5"].includes(k)) {
+          pickSector(Number(k))
+        }
       } else if (snap.phase === "gameover" && k === "r") {
         e.preventDefault()
         startGame()
@@ -177,7 +244,7 @@ export default function SkyDriftPage() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [snap.phase, startGame])
+  }, [snap.phase, startGame, pickSector])
 
   const toggleMute = () => {
     const next = !muted
@@ -369,7 +436,16 @@ export default function SkyDriftPage() {
                   </span>
                 </span>
                 <span className={empCharges > 0 ? "text-sky-200" : "text-white/50"}>
-                  {snap.empActive ? "EMP 星爆中！" : empCharges > 0 ? `EMP 就绪 ×${empCharges} (Space)` : "超能充能中…"}
+                  {snap.empActive ? (
+                    "EMP 星爆中！"
+                  ) : empCharges > 0 ? (
+                    <>
+                      EMP 就绪 ×{empCharges}
+                      <span className="hidden sm:inline"> (Space)</span>
+                    </>
+                  ) : (
+                    "超能充能中…"
+                  )}
                 </span>
               </div>
               <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/15">
@@ -441,56 +517,94 @@ export default function SkyDriftPage() {
                   <div className="whitespace-nowrap font-mono text-[10.5px] text-sky-200">
                     击毁 {save.bestKills} · 战舰 {save.totalBosses}
                   </div>
+                  {save.sectorCleared.length > 0 && (
+                    <div className="mt-0.5 inline-flex items-center gap-1 whitespace-nowrap font-mono text-[10px] font-bold text-amber-200">
+                      <Star size={10} className="fill-amber-300 text-amber-300" />
+                      战区制霸 {save.sectorCleared.length}/5
+                    </div>
+                  )}
                 </div>
               )}
             </div>
           </div>
 
-          {/* 底部：5 战区直选预览 + 3 架流线战机切换 + 出击按钮（独立 z-30 防事件干扰） */}
-          <div className="pointer-events-auto relative z-30 mx-auto flex w-full max-w-3xl flex-col gap-2.5 rounded-2xl border border-white/28 bg-slate-950/52 p-3.5 shadow-2xl backdrop-blur-xl sm:p-4">
-            <div className="grid grid-cols-5 gap-1.5 border-b border-white/10 pb-2.5">
-              {SCENE_ORDER.map((id, idx) => {
-                const sc = SCENES[id]
-                const stageNum = idx + 1
-                const active = sector === stageNum
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => pickSector(stageNum)}
-                    title={`${sc.code} · ${sc.name}（BOSS：${sc.bossName}）`}
-                    className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-center transition sm:flex-row sm:gap-1.5 ${
-                      active
-                        ? "bg-white/18 text-white shadow-sm"
-                        : "border-white/12 bg-white/5 text-white/70 hover:border-white/35 hover:bg-white/10 hover:text-white"
-                    }`}
-                    style={
-                      active
-                        ? {
-                            borderColor: sc.accentGlow,
-                            boxShadow: `0 0 12px ${sc.accentGlow}44`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{
-                          background: sc.accentGlow,
-                          boxShadow: active ? `0 0 6px ${sc.accentGlow}` : undefined,
-                        }}
-                      />
-                      <span className="font-mono text-[9.5px] font-bold opacity-75 sm:text-[10px]">
-                        0{stageNum}
+          {/* 底部：5 战区直选预览 + 当前战区情报 + 3 架战机切换 + 出击按钮 */}
+          <div className="pointer-events-auto relative z-30 mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-2xl border border-white/28 bg-slate-950/52 p-3 shadow-2xl backdrop-blur-xl sm:gap-2.5 sm:p-4">
+            <div className="flex flex-col gap-1.5 border-b border-white/10 pb-2">
+              <div className="grid grid-cols-5 gap-1.5">
+                {SCENE_ORDER.map((id, idx) => {
+                  const sc = SCENES[id]
+                  const stageNum = idx + 1
+                  const active = sector === stageNum
+                  const cleared = save.sectorCleared.includes(stageNum)
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => pickSector(stageNum)}
+                      title={`${sc.code} · ${sc.name}（BOSS：${sc.bossName}）`}
+                      className={`relative flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-center transition sm:flex-row sm:gap-1.5 ${
+                        active
+                          ? "bg-white/18 text-white shadow-sm"
+                          : "border-white/12 bg-white/5 text-white/70 hover:border-white/35 hover:bg-white/10 hover:text-white"
+                      }`}
+                      style={
+                        active
+                          ? {
+                              borderColor: sc.accentGlow,
+                              boxShadow: `0 0 12px ${sc.accentGlow}44`,
+                            }
+                          : undefined
+                      }
+                    >
+                      {cleared && (
+                        <Star
+                          size={9}
+                          className="absolute -top-1 -right-1 fill-amber-300 text-amber-200 drop-shadow-[0_0_4px_rgba(251,191,36,0.9)]"
+                        />
+                      )}
+                      <span className="inline-flex items-center gap-1">
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{
+                            background: sc.accentGlow,
+                            boxShadow: active ? `0 0 6px ${sc.accentGlow}` : undefined,
+                          }}
+                        />
+                        <span className="font-mono text-[9.5px] font-bold opacity-75 sm:text-[10px]">
+                          0{stageNum}
+                        </span>
                       </span>
+                      <span className="whitespace-nowrap text-[10.5px] font-bold sm:text-[11px]">
+                        {sc.short}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {(() => {
+                const sc = SCENES[SCENE_ORDER[sector - 1]]
+                const sBest = save.sectorBestScore[String(sector)] ?? 0
+                const sCleared = save.sectorCleared.includes(sector)
+                return (
+                  <div className="flex items-center justify-between gap-2 px-0.5 text-[10.5px] text-white/72">
+                    <span className="truncate font-mono">
+                      <span style={{ color: sc.accentGlow }} className="font-bold">{sc.code}</span>
+                      {" · "}
+                      {sc.bossName}
                     </span>
-                    <span className="whitespace-nowrap text-[10.5px] font-bold sm:text-[11px]">
-                      {sc.short}
+                    <span className="shrink-0 whitespace-nowrap font-mono">
+                      {sCleared ? (
+                        <span className="font-bold text-amber-300">已制霸</span>
+                      ) : (
+                        <span className="text-white/50">未攻克</span>
+                      )}
+                      {sBest > 0 ? ` · 最高 ${sBest.toLocaleString("en-US")}` : ""}
                     </span>
-                  </button>
+                  </div>
                 )
-              })}
+              })()}
             </div>
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -568,7 +682,21 @@ export default function SkyDriftPage() {
           <div className="w-full max-w-xs rounded-2xl border border-white/25 bg-slate-950/78 p-6 text-center text-white shadow-2xl backdrop-blur-xl">
             <h2 className="text-xl font-black">空战已暂停</h2>
             <p className="mt-1 whitespace-nowrap text-xs text-white/70">WASD / 方向键 / 触控机动 · Space 清屏</p>
-            <div className="mt-5 flex flex-col gap-2">
+            <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-white/10 bg-white/5 p-2.5 text-center font-mono">
+              <div>
+                <div className="text-[9.5px] text-white/55">当前得分</div>
+                <div className="text-xs font-bold text-amber-300">{snap.score.toLocaleString("en-US")}</div>
+              </div>
+              <div>
+                <div className="text-[9.5px] text-white/55">击毁</div>
+                <div className="text-xs font-bold text-rose-300">{snap.kills}</div>
+              </div>
+              <div>
+                <div className="text-[9.5px] text-white/55">当前战区</div>
+                <div className="text-xs font-bold text-sky-200">0{((snap.stage - 1) % 5) + 1}</div>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-col gap-2">
               <button
                 type="button"
                 onClick={() => engineRef.current?.togglePause()}
@@ -577,73 +705,105 @@ export default function SkyDriftPage() {
                 <Play size={15} fill="currentColor" />
                 继续作战
               </button>
-              <button
-                type="button"
-                onClick={() => engineRef.current?.backToMenu()}
-                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 text-xs font-semibold text-white/90 hover:bg-white/20"
-              >
-                返回机库
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={startGame}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-white/20 bg-white/10 text-xs font-semibold text-white/90 hover:bg-white/20"
+                >
+                  <RotateCcw size={13} />
+                  重新出击
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.backToMenu()}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border border-white/20 bg-white/10 text-xs font-semibold text-white/90 hover:bg-white/20"
+                >
+                  返回机库
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
       {/* 结算覆盖层 */}
-      {snap.phase === "gameover" && finish && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/52 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl border border-white/25 bg-slate-950/82 p-6 text-center text-white shadow-2xl backdrop-blur-xl">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-400/25 to-rose-400/25 ring-1 ring-white/25">
-              <Trophy size={26} className="text-amber-300" />
+      {snap.phase === "gameover" && finish && (() => {
+        const rank = calcFlightRank(finish)
+        return (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/52 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-sm rounded-2xl border border-white/25 bg-slate-950/84 p-6 text-center text-white shadow-2xl backdrop-blur-xl">
+              <div className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br text-2xl font-black shadow-lg ring-1 ring-white/25 ${rank.colorClass}`}>
+                {rank.grade}
+              </div>
+              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-0.5 text-[11px] font-bold text-amber-200">
+                <Trophy size={11} className="text-amber-300" />
+                {rank.label}
+              </div>
+              <h2 className="mt-2 text-2xl font-black">战局结束</h2>
+              <p className="mt-1 text-xs text-sky-200">
+                {CRAFT_SPECS[finish.craftId].name} · {finish.newBest ? "刷新个人最佳战绩！" : `抵达第 ${finish.stage} 空域`}
+              </p>
+              <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl border border-white/15 bg-white/5 p-3">
+                <div>
+                  <div className="flex items-center justify-center gap-1 text-[10.5px] text-white/65">
+                    最终得分
+                    {finish.newBestScore && (
+                      <span className="rounded bg-amber-400/25 px-1 text-[9px] font-bold text-amber-200">NEW</span>
+                    )}
+                  </div>
+                  <div className="font-mono text-lg font-black text-amber-300">{finish.score.toLocaleString("en-US")}</div>
+                </div>
+                <div>
+                  <div className="flex items-center justify-center gap-1 text-[10.5px] text-white/65">
+                    击毁敌机
+                    {finish.newBestKills && (
+                      <span className="rounded bg-rose-400/25 px-1 text-[9px] font-bold text-rose-200">NEW</span>
+                    )}
+                  </div>
+                  <div className="font-mono text-lg font-black text-rose-300">{finish.kills} 架</div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-white/65">击沉战舰</div>
+                  <div className="font-mono text-sm font-bold text-emerald-300">{finish.bosses} 艘</div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-white/65">最高连击</div>
+                  <div className="font-mono text-sm font-bold text-purple-300">×{Math.max(1, finish.bestCombo)}</div>
+                </div>
+              </div>
+              {finish.newBestSector && !finish.newBestScore && (
+                <div className="mt-2 text-[11px] font-bold text-sky-300">
+                  刷新 SECTOR 0{Math.max(1, Math.min(5, finish.startStage ?? sector))} 最高得分！
+                </div>
+              )}
+              <div className="mt-5 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFinish(null)
+                    engineRef.current?.backToMenu()
+                  }}
+                  className="min-h-[42px] rounded-xl border border-white/20 bg-white/10 text-xs font-semibold text-white hover:bg-white/20"
+                >
+                  返回机库
+                </button>
+                <button
+                  type="button"
+                  onClick={startGame}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 to-blue-600 text-xs font-bold text-white hover:brightness-110"
+                >
+                  <RotateCcw size={13} />
+                  再次出击
+                </button>
+              </div>
+              <p className="mt-3 text-[10.5px] text-white/50">
+                战绩已自动保存（登录状态实时同步云端）
+              </p>
             </div>
-            <h2 className="mt-3 text-2xl font-black">战局结束</h2>
-            <p className="mt-1 text-xs text-sky-200">
-              {CRAFT_SPECS[finish.craftId].name} · {finish.newBest ? "刷新个人最佳战绩！" : `抵达第 ${finish.stage} 空域`}
-            </p>
-            <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl border border-white/15 bg-white/5 p-3">
-              <div>
-                <div className="text-[10.5px] text-white/65">最终得分</div>
-                <div className="font-mono text-lg font-black text-amber-300">{finish.score.toLocaleString("en-US")}</div>
-              </div>
-              <div>
-                <div className="text-[10.5px] text-white/65">击毁敌机</div>
-                <div className="font-mono text-lg font-black text-rose-300">{finish.kills} 架</div>
-              </div>
-              <div>
-                <div className="text-[10.5px] text-white/65">击沉战舰</div>
-                <div className="font-mono text-sm font-bold text-emerald-300">{finish.bosses} 艘</div>
-              </div>
-              <div>
-                <div className="text-[10.5px] text-white/65">最高连击</div>
-                <div className="font-mono text-sm font-bold text-purple-300">×{Math.max(1, finish.bestCombo)}</div>
-              </div>
-            </div>
-            <div className="mt-5 grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setFinish(null)
-                  engineRef.current?.backToMenu()
-                }}
-                className="min-h-[42px] rounded-xl border border-white/20 bg-white/10 text-xs font-semibold text-white hover:bg-white/20"
-              >
-                更换战机
-              </button>
-              <button
-                type="button"
-                onClick={startGame}
-                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-400 to-blue-600 text-xs font-bold text-white hover:brightness-110"
-              >
-                <RotateCcw size={13} />
-                再次出击
-              </button>
-            </div>
-            <p className="mt-3 text-[10.5px] text-white/50">
-              战绩已自动保存（登录状态实时同步云端）
-            </p>
           </div>
-        </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

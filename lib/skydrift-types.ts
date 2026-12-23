@@ -211,6 +211,8 @@ export interface SkyFinishSummary {
   score: number
   distance: number
   stage: number
+  startStage?: number
+  clearedStages?: number[]
   bestCombo: number
   rings: number
   kills: number

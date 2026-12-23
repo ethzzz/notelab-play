@@ -168,3 +168,14 @@ export function sfxGameOver(): void {
   tone(293, 220, 0.28, 0.075, "triangle", 0.18)
   tone(196, 130, 0.45, 0.07, "sine", 0.36)
 }
+
+/** 机库切换战区/战机轻触音效 */
+export function sfxUiSelect(): void {
+  tone(640, 880, 0.055, 0.032, "triangle", 0)
+}
+
+/** 点击出击确认音效 */
+export function sfxUiConfirm(): void {
+  tone(520, 780, 0.08, 0.045, "sine", 0)
+  tone(780, 1040, 0.11, 0.04, "triangle", 0.04)
+}

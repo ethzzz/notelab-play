@@ -15,12 +15,16 @@ export interface SkyDriftSave {
   bestStage: number
   totalKills: number
   totalBosses: number
+  /** 已击沉 BOSS 的战区编号（1..5） */
+  sectorCleared: number[]
+  /** 各战区起始出击最高得分（键 "1".."5"） */
+  sectorBestScore: Record<string, number>
   updatedAt: number
 }
 
 export function blankSkySave(): SkyDriftSave {
   return {
-    version: 2,
+    version: 3,
     runs: 0,
     bestScore: 0,
     bestDist: 0,
@@ -30,6 +34,8 @@ export function blankSkySave(): SkyDriftSave {
     bestStage: 0,
     totalKills: 0,
     totalBosses: 0,
+    sectorCleared: [],
+    sectorBestScore: {},
     updatedAt: 0,
   }
 }
@@ -39,8 +45,24 @@ export function normalizeSkySave(raw: unknown): SkyDriftSave {
   if (!raw || typeof raw !== "object") return b
   const r = raw as Record<string, unknown>
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0)
+  const clearedSet = new Set<number>()
+  if (Array.isArray(r.sectorCleared)) {
+    for (const v of r.sectorCleared) {
+      const n = num(v)
+      if (n >= 1 && n <= 5) clearedSet.add(n)
+    }
+  }
+  const bestMap: Record<string, number> = {}
+  if (r.sectorBestScore && typeof r.sectorBestScore === "object") {
+    for (const [k, v] of Object.entries(r.sectorBestScore as Record<string, unknown>)) {
+      if (["1", "2", "3", "4", "5"].includes(k)) {
+        const val = num(v)
+        if (val > 0) bestMap[k] = val
+      }
+    }
+  }
   return {
-    version: 2,
+    version: 3,
     runs: num(r.runs),
     bestScore: num(r.bestScore),
     bestDist: num(r.bestDist),
@@ -50,6 +72,8 @@ export function normalizeSkySave(raw: unknown): SkyDriftSave {
     bestStage: num(r.bestStage),
     totalKills: num(r.totalKills),
     totalBosses: num(r.totalBosses),
+    sectorCleared: Array.from(clearedSet).sort((a, b2) => a - b2),
+    sectorBestScore: bestMap,
     updatedAt: num(r.updatedAt),
   }
 }
