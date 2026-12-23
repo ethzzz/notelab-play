@@ -442,7 +442,14 @@ export class SkyDriftEngine {
 
     const w = Math.max(240, container.clientWidth)
     const h = Math.max(180, container.clientHeight)
-    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.4, 480)
+    const initAspect = w / h
+    this.camera = new THREE.PerspectiveCamera(48, initAspect, 0.4, 480)
+    this.camera.fov = this.calcAspectFov(48)
+    this.camera.updateProjectionMatrix()
+    const initDist = initAspect < 0.85 ? 11.4 : 9.2
+    const initY = initAspect < 0.85 ? 7.95 : 7.55
+    this.camera.position.set(0, initY, initDist)
+    this.camera.lookAt(0, 5.45, -0.5)
     this.renderer.setSize(w, h)
 
     try {
@@ -1486,7 +1493,7 @@ export class SkyDriftEngine {
     this.camera.updateProjectionMatrix()
     const shX = this.shake > 0.02 ? (Math.random() - 0.5) * this.shake : 0
     const shY = this.shake > 0.02 ? (Math.random() - 0.5) * this.shake : 0
-    const camZ = (this.camera.aspect < 0.85 ? 12.6 : 10.6) + (bossIntro ? 1.6 : 0)
+    const camZ = (this.camera.aspect < 0.85 ? 13.6 : 10.6) + (bossIntro ? 1.6 : 0)
     this.camera.position.lerp(new THREE.Vector3(this.px * 0.48 + shX, this.py + 2.85 + shY, camZ), dt * 7.0)
     this.camera.lookAt(this.px * 0.25, this.py + (bossIntro ? 1.0 : 0.4), -24)
     this.camera.rotation.z += this.bank * 0.14
