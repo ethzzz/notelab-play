@@ -4,6 +4,7 @@
 import { Award, CheckCircle2, Lock, Sparkles, Wrench, X } from "lucide-react"
 import {
   ACHIEVEMENTS,
+  calcUpgradeBonuses,
   MAX_UPGRADE_LEVEL,
   UPGRADE_SPECS,
   type UpgradeKey,
@@ -18,6 +19,8 @@ interface UpgradesModalProps {
 }
 
 export function UpgradesModal({ shards, upgrades, onBuy, onClose }: UpgradesModalProps) {
+  const bonus = calcUpgradeBonuses(upgrades)
+  const hasAny = upgrades.firepower > 0 || upgrades.capacitor > 0 || upgrades.armor > 0
   return (
     <div
       className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/62 p-4 backdrop-blur-sm"
@@ -52,6 +55,20 @@ export function UpgradesModal({ shards, upgrades, onBuy, onClose }: UpgradesModa
             </button>
           </div>
         </div>
+
+        {hasAny && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 font-mono text-[10.5px] font-bold text-emerald-200">
+            <span className="text-emerald-300/75">当前总增益：</span>
+            <span>
+              {[
+                bonus.dmgMult > 1 ? `火力 +${Math.round((bonus.dmgMult - 1) * 100)}%` : "",
+                bonus.boostMult > 1 ? `充能 +${Math.round((bonus.boostMult - 1) * 100)}%` : "",
+                bonus.extraShield > 0 ? `护盾 +${bonus.extraShield}` : "",
+                bonus.extraInvuln > 0 ? `缓冲 +${bonus.extraInvuln.toFixed(2).replace(/\.?0+$/, "")}s` : "",
+              ].filter(Boolean).join(" · ")}
+            </span>
+          </div>
+        )}
 
         <div className="mt-4 flex flex-col gap-2.5">
           {UPGRADE_SPECS.map((spec) => {

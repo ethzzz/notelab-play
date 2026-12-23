@@ -869,22 +869,22 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
 
 // ==================== 场景道具与战术星环 ====================
 
-export function createGateMesh(tex: SkyTextures) {
+export function createGateMesh(tex: SkyTextures, accentHex = "#38bdf8") {
   const group = new THREE.Group()
   const outerMat = new THREE.MeshPhysicalMaterial({
     color: "#2b394f",
     normalMap: tex.panelNormal,
     normalScale: new THREE.Vector2(0.8, 0.8),
     roughnessMap: tex.panelRough,
-    emissive: new THREE.Color("#38bdf8"),
+    emissive: new THREE.Color(accentHex),
     emissiveMap: tex.panelEmissive,
-    emissiveIntensity: 0.75,
+    emissiveIntensity: 0.78,
     metalness: 0.88,
     roughness: 0.9,
     clearcoat: 0.8,
   })
   const darkClampMat = new THREE.MeshStandardMaterial({ color: "#111927", metalness: 0.92, roughness: 0.28 })
-  const innerMat = new THREE.MeshStandardMaterial({ color: "#38bdf8", emissive: "#0ea5e9", emissiveIntensity: 2.8, roughness: 0.12 })
+  const innerMat = new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 2.35, roughness: 0.14 })
 
   group.add(new THREE.Mesh(new THREE.TorusGeometry(3.38, 0.23, 16, 56), outerMat))
   const clampGeo = new THREE.TorusGeometry(0.285, 0.045, 8, 16)
@@ -917,12 +917,12 @@ export function createGateMesh(tex: SkyTextures) {
     const h = new THREE.Group(); h.rotation.z = (Math.PI / 2) * i - Math.PI / 4
     const py = new THREE.Mesh(pylonGeo, outerMat); py.position.set(0, 3.45, 0); h.add(py)
     const col = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.38), darkClampMat); col.position.set(0, 3.62, 0); h.add(col)
-    const b = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: "#7dd3fc", transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }))
+    const b = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.86, blending: THREE.AdditiveBlending, depthWrite: false }))
     b.position.set(0, 4.78, 0); b.scale.set(1.05, 1.05, 1); h.add(b)
     group.add(h)
   }
 
-  const portalUniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color("#38bdf8") }, uPassed: { value: 0 } }
+  const portalUniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color(accentHex) }, uPassed: { value: 0 } }
   const portalMat = new THREE.ShaderMaterial({
     uniforms: portalUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,

@@ -557,7 +557,7 @@ export default function SkyDriftPage() {
                   />
                   <span>{wSpec.name}</span>
                   <span className="rounded bg-white/15 px-1.5 py-0.2 font-mono text-[10px] font-bold text-amber-200">
-                    Lv.{snap.weaponLevel}
+                    {snap.weaponLevel >= 4 ? "Lv.4 MAX" : `Lv.${snap.weaponLevel}`}
                   </span>
                 </span>
                 <span className={empCharges > 0 ? "text-sky-200" : "text-white/50"}>
@@ -593,7 +593,9 @@ export default function SkyDriftPage() {
               type="button"
               disabled={empCharges < 1 || snap.empActive}
               onClick={() => engineRef.current?.triggerEmp()}
-              className="pointer-events-auto inline-flex h-[54px] shrink-0 items-center gap-1.5 rounded-2xl border border-sky-300/60 bg-gradient-to-br from-sky-400/95 via-blue-500/95 to-indigo-500/95 px-4 text-sm font-black text-white shadow-lg shadow-sky-500/35 backdrop-blur transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:border-white/20 disabled:bg-slate-950/38 disabled:bg-none disabled:text-white/40"
+              className={`pointer-events-auto inline-flex h-[54px] shrink-0 items-center gap-1.5 rounded-2xl border border-sky-300/60 bg-gradient-to-br from-sky-400/95 via-blue-500/95 to-indigo-500/95 px-4 text-sm font-black text-white shadow-lg shadow-sky-500/35 backdrop-blur transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:border-white/20 disabled:bg-slate-950/38 disabled:bg-none disabled:text-white/40 ${
+                empCharges > 0 && !snap.empActive ? "ring-2 ring-sky-300/60 ring-offset-1 ring-offset-slate-950/40" : ""
+              }`}
             >
               <Zap size={16} fill="currentColor" />
               EMP{empCharges > 0 ? ` ×${empCharges}` : ""}

@@ -761,9 +761,16 @@ export class SkyDriftEngine {
 
   public triggerBoost(): void { this.triggerEmp() }
 
+  /** 统一超能充能入口：让击毁/擦弹/穿环/拾取/障碍全链路吃满「超能电容」改装加成 */
+  private gainOverdrive(raw: number): void {
+    const spec = CRAFT_SPECS[this.craftId]
+    this.overdrive = Math.min(100, this.overdrive + raw * spec.boostRate * calcUpgradeBonuses(this.upgrades).boostMult)
+  }
+
   public triggerEmp(): void {
     if (this.phase !== "playing" || this.empTimer > 0.35 || this.overdrive < EMP_COST) return
     this.overdrive = Math.max(0, this.overdrive - EMP_COST)
+    this.lastEmpCharges = Math.floor(this.overdrive / EMP_COST)
     this.empTimer = 1.05
     this.waveTimer = 0.45
     this.invulnTimer = Math.max(this.invulnTimer, 1.8)
@@ -789,7 +796,10 @@ export class SkyDriftEngine {
       if (!h.broken) {
         h.broken = true
         this.score += 180
-        this.spawnBurst(new THREE.Vector3(h.x, h.y, h.z), "#fb923c", 14, 15)
+        const hp = new THREE.Vector3(h.x, h.y, h.z)
+        this.spawnBurst(hp, "#fb923c", 14, 15)
+        this.spawnArmorShards(hp, "#1e293b", "#fb7185", 5)
+        this.spawnBlastRing(hp, "#fb923c", 5.2, 0.38)
         this.scene.remove(h.group)
         disposeObjectTree(h.group)
         this.hazards.splice(i, 1)
@@ -907,9 +917,10 @@ export class SkyDriftEngine {
   }
 
   private spawnRingAndCrystals(z: number, isStarter = false): void {
+    const { scene } = resolveStageConfig(this.stage)
     const gateX = isStarter ? 0 : (Math.random() - 0.5) * 14
     const gateY = isStarter ? 5.6 : 4.0 + Math.random() * 4.8
-    const gm = createGateMesh(this.textures)
+    const gm = createGateMesh(this.textures, scene.accentGlow)
     gm.group.position.set(gateX, gateY, z)
     this.scene.add(gm.group)
     this.gates.push({ ...gm, passed: false, passedAnim: 0, z, x: gateX, y: gateY })
@@ -1139,8 +1150,7 @@ export class SkyDriftEngine {
     this.combo += 1
     this.bestCombo = Math.max(this.bestCombo, this.combo)
     this.score += e.scoreValue * Math.min(8, Math.max(1, Math.floor(1 + this.combo * 0.25)))
-    const spec = CRAFT_SPECS[this.craftId]
-    this.overdrive = Math.min(100, this.overdrive + arch.overdriveGain * spec.boostRate * calcUpgradeBonuses(this.upgrades).boostMult)
+    this.gainOverdrive(arch.overdriveGain)
     this.shake = Math.max(this.shake, heavy ? 0.58 : 0.22)
     const burstColor = e.kind === "bomber" ? "#f97316" : e.kind === "lancer" || e.kind === "weaver" ? "#2dd4bf" : e.kind === "viper" ? "#e879f9" : "#fb7185"
     this.spawnBurst(new THREE.Vector3(e.x, e.y, e.z), burstColor, heavy ? 26 : 16, heavy ? 17 : 13)
@@ -1259,8 +1269,11 @@ export class SkyDriftEngine {
   }
 
   private spawnBurst(pos: THREE.Vector3, colorHex: string, count = 16, speed = 12): void {
+    const budget = 220 - this.particles.length
+    if (budget <= 0) return
+    const n = Math.min(count, budget)
     const baseMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false })
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < n; i++) {
       const m = new THREE.Mesh(this.burstGeo, baseMat.clone())
       m.position.copy(pos)
       const theta = Math.random() * Math.PI * 2, phi = Math.random() * Math.PI
@@ -1397,6 +1410,7 @@ export class SkyDriftEngine {
     const w = Math.max(240, this.container.clientWidth)
     const h = Math.max(180, this.container.clientHeight)
     this.camera.aspect = w / h
+    this.camera.fov = this.calcAspectFov(this.phase === "menu" || this.phase === "gameover" ? 48 : 58)
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h)
     if (this.composer && this.bloomPass) {
@@ -1606,7 +1620,6 @@ export class SkyDriftEngine {
   }
 
   private stepPlayerBullets(dt: number): void {
-    const spec = CRAFT_SPECS[this.craftId]
     for (let i = this.playerBullets.length - 1; i >= 0; i--) {
       const b = this.playerBullets[i]
       b.life -= dt
@@ -1640,7 +1653,10 @@ export class SkyDriftEngine {
             e.hp -= b.dmg; e.flashTimer = 0.08
             this.spawnBurst(b.pos, "#fde047", 4, 8); sfxEnemyHit()
             if (e.hp <= 0) this.killEnemy(ei)
-            if (b.pierce > 0) b.pierce--; else { remove = true; break }
+            if (b.pierce > 0) {
+              b.pierce--
+              this.spawnBlastRing(b.pos, "#e879f9", 2.4, 0.24)
+            } else { remove = true; break }
           }
         }
       }
@@ -1652,8 +1668,11 @@ export class SkyDriftEngine {
             h.hp -= b.dmg; this.spawnBurst(b.pos, "#fb923c", 3, 6)
             if (h.hp <= 0) {
               h.broken = true; this.score += 140
-              this.overdrive = Math.min(100, this.overdrive + 5 * spec.boostRate)
-              this.spawnBurst(new THREE.Vector3(h.x, h.y, h.z), "#fb923c", 16, 15); sfxEnemyExplode(false)
+              this.gainOverdrive(5)
+              const hp = new THREE.Vector3(h.x, h.y, h.z)
+              this.spawnBurst(hp, "#fb923c", 16, 15)
+              this.spawnArmorShards(hp, "#1e293b", "#fb7185", 5)
+              sfxEnemyExplode(false)
               this.scene.remove(h.group); disposeObjectTree(h.group); this.hazards.splice(hi, 1)
             }
             if (b.pierce > 0) b.pierce--; else { remove = true; break }
@@ -1860,7 +1879,6 @@ export class SkyDriftEngine {
   }
 
   private stepEnemyBullets(dt: number, sceneName: string): boolean {
-    const spec = CRAFT_SPECS[this.craftId]
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const eb = this.enemyBullets[i]
       eb.life -= dt; eb.pos.addScaledVector(eb.vel, dt); eb.group.position.copy(eb.pos)
@@ -1876,6 +1894,7 @@ export class SkyDriftEngine {
           this.spawnEnemyBullet(eb.pos, base.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang), spd, "ember", false)
         }
         this.spawnBurst(eb.pos, "#f97316", 8, 10)
+        this.spawnBlastRing(eb.pos, "#f97316", 3.6, 0.34)
         this.scene.remove(eb.group)
         this.enemyBullets.splice(i, 1)
         continue
@@ -1887,7 +1906,7 @@ export class SkyDriftEngine {
         else if (!eb.grazed && d < 2.35) {
           eb.grazed = true
           this.score += 45
-          this.overdrive = Math.min(100, this.overdrive + 4.5 * spec.boostRate)
+          this.gainOverdrive(4.5)
           this.spawnBurst(eb.pos.clone(), "#7dd3fc", 6, 9)
           sfxGraze()
         }
@@ -1911,7 +1930,7 @@ export class SkyDriftEngine {
         if (pk.kind === "power") {
           if (this.weaponLevel < 4) { this.weaponLevel += 1; this.showToast(`火力升级 Lv.${this.weaponLevel}！`) }
           else { this.score += 450; this.showToast("满级火力 · +450 分") }
-          this.overdrive = Math.min(100, this.overdrive + 12)
+          this.gainOverdrive(12)
         } else if (pk.kind === "shield") {
           if (this.shield < this.maxShield) { this.shield += 1; this.showToast("护盾已修复 +1") }
           else { this.score += 400; this.showToast("护盾满格 · +400 分") }
@@ -1928,7 +1947,6 @@ export class SkyDriftEngine {
   }
 
   private stepWorldObjects(dt: number, moveZ: number, sceneName: string): boolean {
-    const spec = CRAFT_SPECS[this.craftId]
     for (let i = this.gates.length - 1; i >= 0; i--) {
       const g = this.gates[i]
       g.z += moveZ; g.group.position.z = g.z; g.group.rotation.z += dt * 0.36; g.chevronGroup.rotation.z -= dt * 1.4
@@ -1936,7 +1954,7 @@ export class SkyDriftEngine {
       if (g.passed && g.passedAnim < 1) { g.passedAnim = Math.min(1, g.passedAnim + dt * 3.5); g.portalUniforms.uPassed.value = g.passedAnim }
       if (!g.passed && Math.abs(g.z) < 2.2 && Math.hypot(g.x - this.px, g.y - this.py) < 3.65) {
         g.passed = true; this.rings += 1; this.combo += 1; this.bestCombo = Math.max(this.bestCombo, this.combo)
-        this.rapidTimer = 3.5; this.overdrive = Math.min(100, this.overdrive + 15 * spec.boostRate)
+        this.rapidTimer = 3.5; this.gainOverdrive(15)
         this.score += 180 * Math.min(8, this.combo); this.waveTimer = 0.36
         g.innerMat.emissive.set("#34d399"); g.innerMat.color.set("#a7f3d0"); g.portalUniforms.uColor.value.set("#34d399")
         this.spawnBurst(new THREE.Vector3(g.x, g.y, 0), "#7dd3fc", 16, 14); sfxRing(this.combo)
@@ -1950,7 +1968,7 @@ export class SkyDriftEngine {
       c.gem.rotation.y += dt * 2.5; c.ring.rotation.y -= dt * 1.9; c.ring.rotation.z += dt * 1.2
       if (!c.collected && Math.abs(c.z) < 2.1 && Math.hypot(c.x - this.px, c.y - this.py) < 2.6) {
         c.collected = true; c.group.visible = false; this.score += 75 * Math.max(1, Math.min(8, this.combo))
-        this.overdrive = Math.min(100, this.overdrive + 6 * spec.boostRate)
+        this.gainOverdrive(6)
         this.spawnBurst(new THREE.Vector3(c.x, c.y, 0), "#fde047", 10, 10); sfxCrystal()
       }
       if (c.z > 16) { this.scene.remove(c.group); disposeObjectTree(c.group); this.crystals.splice(i, 1) }
