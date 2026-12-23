@@ -7,6 +7,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   AlertTriangle,
+  Award,
+  CalendarCheck,
   Crosshair,
   Flame,
   Pause,
@@ -20,6 +22,7 @@ import {
   Volume2,
   VolumeX,
   Wind,
+  Wrench,
   Zap,
 } from "lucide-react"
 import { track } from "@shared/track"
@@ -37,12 +40,29 @@ import {
 import { isSkyMuted, setSkyMuted, sfxUiConfirm, sfxUiSelect } from "@play/lib/skydrift-audio"
 import { blankSkySave, loadSkySave, saveSkySave, type SkyDriftSave } from "@play/lib/skydrift-save"
 import { SCENES, SCENE_ORDER } from "@play/lib/skydrift-scenes"
+import {
+  ACHIEVEMENTS,
+  calcRunShards,
+  evaluateAchievements,
+  getDailyChallenge,
+  getTodayKey,
+  isDailyGoalMet,
+  MAX_UPGRADE_LEVEL,
+  UPGRADE_SPECS,
+  type AchievementSpec,
+  type DailyChallenge,
+  type UpgradeKey,
+} from "@play/lib/skydrift-meta"
+import { AchievementsModal, UpgradesModal } from "./HangarModals"
 
 interface FinishView extends SkyFinishSummary {
   newBest: boolean
   newBestScore: boolean
   newBestKills: boolean
   newBestSector: boolean
+  shardsEarned: number
+  dailyBonus: number
+  unlockedBadges: AchievementSpec[]
 }
 
 function calcFlightRank(sum: SkyFinishSummary): { grade: string; label: string; colorClass: string } {
@@ -101,15 +121,39 @@ export default function SkyDriftPage() {
   const [finish, setFinish] = useState<FinishView | null>(null)
   const [muted, setMuted] = useState(false)
   const [touchHintVisible, setTouchHintVisible] = useState(true)
+  const [modal, setModal] = useState<"none" | "upgrades" | "badges">("none")
+  const [daily, setDaily] = useState<DailyChallenge | null>(null)
 
   useEffect(() => {
     setMuted(isSkyMuted())
+    setDaily(getDailyChallenge(getTodayKey()))
     let alive = true
     loadSkySave()
       .then((s) => {
         if (!alive) return
-        saveRef.current = s
-        setSave(s)
+        // 老存档仅在内存补算星辉核心与已达标勋章，不主动覆盖云端/本地存档
+        const retroShards =
+          s.totalShardsEarned === 0 && (s.totalKills > 0 || s.totalBosses > 0)
+            ? Math.min(320, s.totalKills + s.totalBosses * 25)
+            : s.shards
+        const { all } = evaluateAchievements(s.achievements, {
+          runs: s.runs,
+          bestScore: s.bestScore,
+          bestCombo: s.bestCombo,
+          totalKills: s.totalKills,
+          totalBosses: s.totalBosses,
+          sectorClearedCount: s.sectorCleared.length,
+          dailyStreak: s.dailyStreak,
+        })
+        const hydrated: SkyDriftSave = {
+          ...s,
+          shards: retroShards,
+          totalShardsEarned: s.totalShardsEarned === 0 ? retroShards : s.totalShardsEarned,
+          achievements: all,
+        }
+        saveRef.current = hydrated
+        setSave(hydrated)
+        engineRef.current?.setUpgrades(hydrated.upgrades)
       })
       .catch(() => {})
     return () => { alive = false }
@@ -144,8 +188,25 @@ export default function SkyDriftPage() {
     const nextSectorBest = { ...prev.sectorBestScore }
     if (sum.score > prevSectorBest) nextSectorBest[startKey] = sum.score
 
+    const today = getDailyChallenge(getTodayKey())
+    const dailyClearedNow = prev.dailyClearedKey !== today.dateKey && isDailyGoalMet(today, sum)
+    const dailyBonus = dailyClearedNow ? today.rewardShards : 0
+    const shardsEarned = calcRunShards(sum, dailyBonus)
+    const nextDailyStreak = dailyClearedNow ? prev.dailyStreak + 1 : prev.dailyStreak
+    const nextClearedList = Array.from(clearedSet).sort((a, b) => a - b)
+
+    const ach = evaluateAchievements(prev.achievements, {
+      runs: prev.runs + 1,
+      bestScore: Math.max(prev.bestScore, sum.score),
+      bestCombo: Math.max(prev.bestCombo, sum.bestCombo),
+      totalKills: prev.totalKills + sum.kills,
+      totalBosses: prev.totalBosses + sum.bosses,
+      sectorClearedCount: nextClearedList.length,
+      dailyStreak: nextDailyStreak,
+    })
+
     const next: SkyDriftSave = {
-      version: 3,
+      version: 4,
       runs: prev.runs + 1,
       bestScore: Math.max(prev.bestScore, sum.score),
       bestDist: Math.max(prev.bestDist, sum.distance),
@@ -155,8 +216,14 @@ export default function SkyDriftPage() {
       bestStage: Math.max(prev.bestStage, sum.stage),
       totalKills: prev.totalKills + sum.kills,
       totalBosses: prev.totalBosses + sum.bosses,
-      sectorCleared: Array.from(clearedSet).sort((a, b) => a - b),
+      sectorCleared: nextClearedList,
       sectorBestScore: nextSectorBest,
+      shards: prev.shards + shardsEarned,
+      totalShardsEarned: prev.totalShardsEarned + shardsEarned,
+      upgrades: prev.upgrades,
+      achievements: ach.all,
+      dailyClearedKey: dailyClearedNow ? today.dateKey : prev.dailyClearedKey,
+      dailyStreak: nextDailyStreak,
       updatedAt: Date.now(),
     }
     saveRef.current = next
@@ -167,6 +234,9 @@ export default function SkyDriftPage() {
       newBestScore,
       newBestKills,
       newBestSector,
+      shardsEarned,
+      dailyBonus,
+      unlockedBadges: ach.newlyUnlocked,
     })
     saveSkySave(next).catch(() => {})
     track("game_over", {
@@ -184,6 +254,7 @@ export default function SkyDriftPage() {
     const el = stageRef.current
     if (!el) return
     const engine = new SkyDriftEngine(el, "zephyr", setSnap, handleFinish, handleBossClear)
+    engine.setUpgrades(saveRef.current.upgrades)
     engineRef.current = engine
     const onVis = () => {
       if (document.hidden) engine.pauseIfPlaying()
@@ -226,10 +297,50 @@ export default function SkyDriftPage() {
     track("game_start", { game_code: GAME_CODE, craft, stage: sector })
   }, [craft, sector])
 
-  // 快捷启动、选关与重开：菜单态 1-5 预览战区 / Enter 出击，结算态 R 再次出击
+  const buyUpgrade = (key: UpgradeKey) => {
+    const prev = saveRef.current
+    const spec = UPGRADE_SPECS.find((u) => u.key === key)
+    if (!spec) return
+    const cur = prev.upgrades[key]
+    if (cur >= MAX_UPGRADE_LEVEL) return
+    const cost = spec.costs[cur]
+    if (prev.shards < cost) return
+    const nextUpgrades = { ...prev.upgrades, [key]: cur + 1 }
+    const next: SkyDriftSave = {
+      ...prev,
+      version: 4,
+      shards: prev.shards - cost,
+      upgrades: nextUpgrades,
+      updatedAt: Date.now(),
+    }
+    saveRef.current = next
+    setSave(next)
+    engineRef.current?.setUpgrades(nextUpgrades)
+    sfxUiConfirm()
+    saveSkySave(next).catch(() => {})
+  }
+
+  const launchDaily = () => {
+    if (!daily) return
+    sfxUiConfirm()
+    setModal("none")
+    setCraft(daily.craft)
+    setSector(daily.sector)
+    setFinish(null)
+    engineRef.current?.setCraft(daily.craft)
+    engineRef.current?.previewStage(daily.sector)
+    engineRef.current?.startRun(daily.sector)
+    track("game_start", { game_code: GAME_CODE, craft: daily.craft, stage: daily.sector, daily: true })
+  }
+
+  // 快捷启动、选关、关弹窗与重开
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase()
+      if (modal !== "none") {
+        if (k === "escape") setModal("none")
+        return
+      }
       if (snap.phase === "menu") {
         if (k === "enter") {
           e.preventDefault()
@@ -244,7 +355,7 @@ export default function SkyDriftPage() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [snap.phase, startGame, pickSector])
+  }, [snap.phase, modal, startGame, pickSector])
 
   const toggleMute = () => {
     const next = !muted
@@ -500,14 +611,34 @@ export default function SkyDriftPage() {
             </div>
 
             <div className="pointer-events-auto flex flex-col items-end gap-2">
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={muted ? "开启音效" : "静音"}
-                className="grid h-9 w-9 place-items-center rounded-xl border border-white/30 bg-slate-950/38 text-white backdrop-blur-md transition hover:bg-slate-950/58"
-              >
-                {muted ? <VolumeX size={15} className="text-rose-300" /> : <Volume2 size={15} />}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => { sfxUiSelect(); setModal("upgrades") }}
+                  aria-label="机库改装"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-amber-300/35 bg-slate-950/48 px-2.5 font-mono text-[11px] font-bold text-amber-200 backdrop-blur-md transition hover:border-amber-300/70 hover:bg-slate-950/68"
+                >
+                  <Wrench size={13} className="text-amber-300" />
+                  <span>{save.shards}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { sfxUiSelect(); setModal("badges") }}
+                  aria-label="飞行勋章墙"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/25 bg-slate-950/48 px-2.5 font-mono text-[11px] font-bold text-sky-100 backdrop-blur-md transition hover:border-white/55 hover:bg-slate-950/68"
+                >
+                  <Award size={13} className="text-sky-300" />
+                  <span>{save.achievements.length}/{ACHIEVEMENTS.length}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={muted ? "开启音效" : "静音"}
+                  className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-white/30 bg-slate-950/42 text-white backdrop-blur-md transition hover:bg-slate-950/65"
+                >
+                  {muted ? <VolumeX size={15} className="text-rose-300" /> : <Volume2 size={15} />}
+                </button>
+              </div>
               {save.bestScore > 0 && (
                 <div className="rounded-xl border border-white/25 bg-slate-950/42 px-3 py-2 text-right text-white backdrop-blur-md">
                   <div className="text-[10px] text-white/70">最佳战绩</div>
@@ -525,11 +656,64 @@ export default function SkyDriftPage() {
                   )}
                 </div>
               )}
+              {daily && (() => {
+                const done = save.dailyClearedKey === daily.dateKey
+                const dScene = SCENES[SCENE_ORDER[daily.sector - 1]]
+                const dCraft = CRAFT_SPECS[daily.craft]
+                return (
+                  <button
+                    type="button"
+                    onClick={launchDaily}
+                    className={`hidden max-w-[196px] cursor-pointer flex-col items-end rounded-xl border px-3 py-2 text-right backdrop-blur-md transition sm:flex ${
+                      done
+                        ? "border-emerald-400/40 bg-emerald-950/45 text-emerald-100 hover:bg-emerald-950/65"
+                        : "border-amber-300/45 bg-slate-950/52 text-white hover:border-amber-300/80 hover:bg-slate-950/72"
+                    }`}
+                  >
+                    <div className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wide text-amber-300">
+                      <CalendarCheck size={11} />
+                      {done ? "今日特遣已完成" : `每日特遣 · +${daily.rewardShards}`}
+                    </div>
+                    <div className="mt-0.5 whitespace-nowrap text-[10.5px] font-semibold text-white/90">
+                      0{daily.sector} {dScene.short} · {dCraft.name}
+                    </div>
+                    <div className="text-[10px] text-white/65">{daily.goalText}</div>
+                  </button>
+                )
+              })()}
             </div>
           </div>
 
-          {/* 底部：5 战区直选预览 + 当前战区情报 + 3 架战机切换 + 出击按钮 */}
-          <div className="pointer-events-auto relative z-30 mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-2xl border border-white/28 bg-slate-950/52 p-3 shadow-2xl backdrop-blur-xl sm:gap-2.5 sm:p-4">
+          {/* 底部：移动端每日特遣快捷入口 + 5 战区直选预览 + 当前战区情报 + 3 架战机切换 + 出击按钮 */}
+          <div className="pointer-events-auto relative z-30 mx-auto flex w-full max-w-3xl flex-col gap-2">
+            {daily && (() => {
+              const done = save.dailyClearedKey === daily.dateKey
+              const dScene = SCENES[SCENE_ORDER[daily.sector - 1]]
+              const dCraft = CRAFT_SPECS[daily.craft]
+              return (
+                <button
+                  type="button"
+                  onClick={launchDaily}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-left text-[10.5px] backdrop-blur-md transition sm:hidden ${
+                    done
+                      ? "border-emerald-400/40 bg-emerald-950/55 text-emerald-100"
+                      : "border-amber-300/45 bg-slate-950/60 text-white"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 truncate font-semibold">
+                    <CalendarCheck size={12} className={done ? "text-emerald-300" : "text-amber-300"} />
+                    <span className={done ? "text-emerald-200" : "text-amber-300"}>
+                      {done ? "今日特遣完成" : "每日特遣"}
+                    </span>
+                    <span className="text-white/75">0{daily.sector} {dScene.short} · {dCraft.name}</span>
+                  </span>
+                  <span className="shrink-0 font-mono font-bold text-amber-200">
+                    {done ? "✓" : `+${daily.rewardShards}`}
+                  </span>
+                </button>
+              )
+            })()}
+          <div className="flex w-full flex-col gap-2 rounded-2xl border border-white/28 bg-slate-950/52 p-3 shadow-2xl backdrop-blur-xl sm:gap-2.5 sm:p-4">
             <div className="flex flex-col gap-1.5 border-b border-white/10 pb-2">
               <div className="grid grid-cols-5 gap-1.5">
                 {SCENE_ORDER.map((id, idx) => {
@@ -673,6 +857,7 @@ export default function SkyDriftPage() {
               </div>
             </div>
           </div>
+          </div>
         </div>
       )}
 
@@ -777,7 +962,29 @@ export default function SkyDriftPage() {
                   刷新 SECTOR 0{Math.max(1, Math.min(5, finish.startStage ?? sector))} 最高得分！
                 </div>
               )}
-              <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-400/15 px-2.5 py-0.5 font-mono text-[10.5px] font-bold text-amber-200">
+                  <Sparkles size={10} className="text-amber-300" />
+                  +{finish.shardsEarned} 星辉核心
+                </span>
+                {finish.dailyBonus > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-200">
+                    <CalendarCheck size={10} />
+                    每日特遣达成！
+                  </span>
+                )}
+                {finish.unlockedBadges.map((b) => (
+                  <span
+                    key={b.id}
+                    className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold"
+                    style={{ borderColor: `${b.accent}77`, background: `${b.accent}22`, color: b.accent }}
+                  >
+                    <Award size={10} />
+                    {b.name}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -804,6 +1011,21 @@ export default function SkyDriftPage() {
           </div>
         )
       })()}
+      {/* 机库改装与飞行勋章墙弹窗 */}
+      {snap.phase === "menu" && modal === "upgrades" && (
+        <UpgradesModal
+          shards={save.shards}
+          upgrades={save.upgrades}
+          onBuy={buyUpgrade}
+          onClose={() => setModal("none")}
+        />
+      )}
+      {snap.phase === "menu" && modal === "badges" && (
+        <AchievementsModal
+          unlocked={save.achievements}
+          onClose={() => setModal("none")}
+        />
+      )}
     </div>
   )
 }

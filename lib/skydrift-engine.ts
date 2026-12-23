@@ -10,6 +10,11 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js"
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js"
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js"
 import {
+  blankUpgrades,
+  calcUpgradeBonuses,
+  type UpgradeLevels,
+} from "./skydrift-meta"
+import {
   CRAFT_SPECS,
   EMP_COST,
   FLIGHT_BOUNDS,
@@ -338,6 +343,7 @@ export class SkyDriftEngine {
   // 游戏状态
   private phase: GamePhase = "menu"
   private craftId: CraftId = "zephyr"
+  private upgrades: UpgradeLevels = blankUpgrades()
   private selectedStartStage = 1
   private px = 0
   private py = 5.4
@@ -799,10 +805,15 @@ export class SkyDriftEngine {
     }
   }
 
+  public setUpgrades(u: UpgradeLevels): void {
+    this.upgrades = { ...u }
+  }
+
   public startRun(stageOverride?: number): void {
     this.clearDynamicEntities()
     this.runClearedStages.clear()
     const spec = CRAFT_SPECS[this.craftId]
+    const bonus = calcUpgradeBonuses(this.upgrades)
     const startStage = stageOverride ?? this.selectedStartStage
     this.stage = Math.max(1, startStage)
     this.selectedStartStage = this.stage
@@ -810,10 +821,10 @@ export class SkyDriftEngine {
     this.px = 0; this.py = 5.4; this.vx = 0; this.vy = 0; this.bank = 0; this.pitch = 0
     this.speed = 34; this.distance = 0; this.score = 0; this.combo = 0; this.bestCombo = 0
     this.rings = 0; this.kills = 0; this.bosses = 0
-    this.maxShield = spec.maxShield; this.shield = spec.maxShield
+    this.maxShield = spec.maxShield + bonus.extraShield; this.shield = this.maxShield
     this.weapon = spec.startWeapon
     this.weaponLevel = Math.min(3, Math.max(1, Math.ceil(this.stage / 2)))
-    this.overdrive = 60; this.empTimer = 0; this.rapidTimer = 0; this.invulnTimer = 0
+    this.overdrive = Math.min(100, 60 + bonus.startOverdriveBonus); this.empTimer = 0; this.rapidTimer = 0; this.invulnTimer = 0
     this.shake = 0; this.waveTimer = 0; this.fireCd = 0.2
     this.stageWaveTime = 0; this.squadCd = 1.2; this.heavyCd = 7.4; this.bossWarningTimer = 0
     this.slowMoTimer = 0; this.toastTimer = 0
@@ -986,6 +997,7 @@ export class SkyDriftEngine {
     const target = this.findBestAimTarget()
     const baseSpeed = 110
     const lvl = this.weaponLevel
+    const dmgMult = calcUpgradeBonuses(this.upgrades).dmgMult
     const spawnShot = (ox: number, oy: number, angleX: number, angleY: number, dmg: number, homing = false, pierce = 0) => {
       const isRail = this.weapon === "rail"
       const mesh = new THREE.Mesh(isRail ? this.railGeo : this.boltGeo, this.bulletMats[this.weapon])
@@ -998,7 +1010,7 @@ export class SkyDriftEngine {
       }
       mesh.lookAt(pos.x + dir.x * 10, pos.y + dir.y * 10, pos.z + dir.z * 10)
       this.scene.add(mesh)
-      this.playerBullets.push({ mesh, pos, vel: dir.multiplyScalar(isRail ? baseSpeed * 1.24 : baseSpeed), dmg, life: 1.35, homing, pierce, hitIds: new Set<number>() })
+      this.playerBullets.push({ mesh, pos, vel: dir.multiplyScalar(isRail ? baseSpeed * 1.24 : baseSpeed), dmg: dmg * dmgMult, life: 1.35, homing, pierce, hitIds: new Set<number>() })
     }
 
     if (this.weapon === "pulse") {
@@ -1096,7 +1108,7 @@ export class SkyDriftEngine {
     this.bestCombo = Math.max(this.bestCombo, this.combo)
     this.score += e.scoreValue * Math.min(8, Math.max(1, Math.floor(1 + this.combo * 0.25)))
     const spec = CRAFT_SPECS[this.craftId]
-    this.overdrive = Math.min(100, this.overdrive + arch.overdriveGain * spec.boostRate)
+    this.overdrive = Math.min(100, this.overdrive + arch.overdriveGain * spec.boostRate * calcUpgradeBonuses(this.upgrades).boostMult)
     this.shake = Math.max(this.shake, heavy ? 0.58 : 0.22)
     const burstColor = e.kind === "bomber" ? "#f97316" : e.kind === "lancer" || e.kind === "weaver" ? "#2dd4bf" : e.kind === "viper" ? "#e879f9" : "#fb7185"
     this.spawnBurst(new THREE.Vector3(e.x, e.y, e.z), burstColor, heavy ? 26 : 16, heavy ? 17 : 13)
@@ -1176,7 +1188,7 @@ export class SkyDriftEngine {
     if (this.invulnTimer > 0) return false
     this.shield = Math.max(0, this.shield - 1)
     this.combo = 0
-    this.invulnTimer = 1.7
+    this.invulnTimer = 1.7 + calcUpgradeBonuses(this.upgrades).extraInvuln
     this.shake = 1.15
     this.spawnBurst(new THREE.Vector3(this.px, this.py, 0), "#f43f5e", 26, 16)
     sfxCrash()
@@ -1422,7 +1434,7 @@ export class SkyDriftEngine {
     if (this.toastTimer > 0) this.toastTimer = Math.max(0, this.toastTimer - dt)
     this.shake = Math.max(0, this.shake - dt * 2.8)
 
-    this.overdrive = Math.min(100, this.overdrive + dt * 2.6 * spec.boostRate)
+    this.overdrive = Math.min(100, this.overdrive + dt * 2.6 * spec.boostRate * calcUpgradeBonuses(this.upgrades).boostMult)
     const targetSpeed = this.empTimer > 0 ? 54 : Math.min(50, 34 + (this.stage - 1) * 2.8)
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, dt * 3.8)
     const moveZ = this.speed * dt
