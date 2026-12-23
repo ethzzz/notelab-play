@@ -443,8 +443,8 @@ export class SkyDriftEngine {
       const bloom = new UnrealBloomPass(
         new THREE.Vector2(Math.max(120, Math.floor(w * 0.5)), Math.max(90, Math.floor(h * 0.5))),
         firstScene.bloomStrength,
-        0.38,
-        0.82,
+        0.32,
+        0.98,
       )
       comp.addPass(bloom)
       comp.addPass(new OutputPass())
@@ -513,25 +513,25 @@ export class SkyDriftEngine {
     this.railGeo = new THREE.CapsuleGeometry(0.16, 2.35, 4, 8)
     this.railGeo.rotateX(Math.PI / 2)
     this.bulletMats = {
-      pulse: new THREE.MeshBasicMaterial({ color: "#7dd3fc" }),
-      spread: new THREE.MeshBasicMaterial({ color: "#fde047" }),
-      rail: new THREE.MeshBasicMaterial({ color: "#e879f9" }),
+      pulse: new THREE.MeshBasicMaterial({ color: new THREE.Color("#7dd3fc").multiplyScalar(1.42) }),
+      spread: new THREE.MeshBasicMaterial({ color: new THREE.Color("#fde047").multiplyScalar(1.38) }),
+      rail: new THREE.MeshBasicMaterial({ color: new THREE.Color("#e879f9").multiplyScalar(1.42) }),
     }
 
-    // 共享 5 种敌方弹幕造型与材质
+    // 共享 5 种敌方弹幕造型与材质（HDR 提亮配合高阈值 Bloom 形成锐利霓虹光晕）
     this.ebCoreGeo = new THREE.SphereGeometry(0.32, 10, 8)
-    this.ebCoreMat = new THREE.MeshBasicMaterial({ color: "#fff8f8" })
+    this.ebCoreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color("#fff8f8").multiplyScalar(1.32) })
     this.ebShellGeo = new THREE.SphereGeometry(0.58, 10, 8)
     this.ebNeedleGeo = new THREE.CapsuleGeometry(0.16, 1.35, 4, 8)
     this.ebNeedleGeo.rotateX(Math.PI / 2)
     this.ebArcGeo = new THREE.OctahedronGeometry(0.46, 0)
     this.ebSolarRingGeo = new THREE.TorusGeometry(0.58, 0.08, 6, 18)
     this.ebMats = {
-      plasma: new THREE.MeshBasicMaterial({ color: "#fb7185", transparent: true, opacity: 0.84, blending: THREE.AdditiveBlending, depthWrite: false }),
-      needle: new THREE.MeshBasicMaterial({ color: "#e879f9", transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
-      ember: new THREE.MeshBasicMaterial({ color: "#f97316", transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
-      arc: new THREE.MeshBasicMaterial({ color: "#2dd4bf", transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
-      solar: new THREE.MeshBasicMaterial({ color: "#fde047", transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
+      plasma: new THREE.MeshBasicMaterial({ color: new THREE.Color("#fb7185").multiplyScalar(1.32), transparent: true, opacity: 0.86, blending: THREE.AdditiveBlending, depthWrite: false }),
+      needle: new THREE.MeshBasicMaterial({ color: new THREE.Color("#e879f9").multiplyScalar(1.36), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+      ember: new THREE.MeshBasicMaterial({ color: new THREE.Color("#f97316").multiplyScalar(1.38), transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
+      arc: new THREE.MeshBasicMaterial({ color: new THREE.Color("#2dd4bf").multiplyScalar(1.35), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+      solar: new THREE.MeshBasicMaterial({ color: new THREE.Color("#fde047").multiplyScalar(1.36), transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
     }
 
     this.shockwaveRing = new THREE.Mesh(
@@ -613,9 +613,9 @@ export class SkyDriftEngine {
       const seed = i + 1
       const kind = pickSceneProp(sceneCfg)
       const rig = createScenePropMesh(kind, this.textures, scale, seed, sceneCfg.accentGlow)
-      const x = side * (22 + Math.random() * 34)
+      const x = side * (28 + Math.random() * 32)
       const y = -4.0 + Math.random() * 13.0
-      const z = -26 - i * 32
+      const z = -42 - i * 32
       rig.group.position.set(x, y, z)
       this.scene.add(rig.group)
       this.props.push({ rig, sceneId: sceneCfg.id, z, baseY: y, phase: Math.random() * Math.PI * 2, seed, scale })
@@ -1191,6 +1191,7 @@ export class SkyDriftEngine {
     this.cloudOcean.uniforms.uCloudRim.value.copy(this.cCloudRim)
     this.cloudOcean.uniforms.uAccentGlow.value.copy(this.cAccent)
     this.cloudOcean.uniforms.uFogColor.value.copy(this.cFog)
+    this.cloudOcean.uniforms.uHorizon.value.copy(this.cHorizon)
 
     this.orbitalPlanet.planetUniforms.uColor.value.copy(this.cPlanet)
     this.orbitalPlanet.planetUniforms.uSunColor.value.copy(this.cSun)
@@ -1218,9 +1219,9 @@ export class SkyDriftEngine {
     const pulse = 0.65 + 0.35 * Math.sin(this.time * 8.5)
     for (let i = 0; i < this.glider.strobes.length; i++) {
       const s = this.glider.strobes[i]
-      const sz = i === 0 ? 0.32 + pulse * 0.18 : 0.4 + pulse * 0.12
+      const sz = i === 0 ? 0.22 + pulse * 0.1 : 0.26 + pulse * 0.09
       s.scale.set(sz, sz, 1)
-      ;(s.material as THREE.SpriteMaterial).opacity = 0.65 + pulse * 0.35
+      ;(s.material as THREE.SpriteMaterial).opacity = 0.58 + pulse * 0.28
     }
     const flLen = (0.88 + boostFactor * 1.45) + Math.sin(this.time * 36) * 0.14
     const flRad = 1.0 + boostFactor * 0.35
@@ -1503,7 +1504,12 @@ export class SkyDriftEngine {
       const arch = ENEMY_ARCHETYPES[e.kind]
       e.age += dt
       if (e.flashTimer > 0) {
-        e.flashTimer -= dt; e.hullMat.emissive.set("#ffffff"); e.hullMat.emissiveIntensity = 1.4
+        e.flashTimer -= dt; e.hullMat.emissive.set("#ffffff"); e.hullMat.emissiveIntensity = 1.35
+      } else if (e.fireCd > 0 && e.fireCd < 0.36 && e.z > -48 && e.z < -12 && e.age < e.stayTime) {
+        // 开火前蓄力预警脉冲，提升弹幕可读性与闪避爽感
+        const charge = 1 - e.fireCd / 0.36
+        e.hullMat.emissive.copy(this.ebMats[arch.bulletStyle].color)
+        e.hullMat.emissiveIntensity = 0.16 + charge * 0.52
       } else e.hullMat.emissiveIntensity = 0
 
       if (e.age < e.stayTime) {
@@ -1694,7 +1700,13 @@ export class SkyDriftEngine {
       if (Math.abs(eb.pos.z) < 1.65) {
         const d = Math.hypot(eb.pos.x - this.px, eb.pos.y - this.py)
         if (d < 1.18) { this.scene.remove(eb.group); this.enemyBullets.splice(i, 1); if (this.hitPlayer(sceneName)) return true; continue }
-        else if (!eb.grazed && d < 2.35) { eb.grazed = true; this.score += 45; this.overdrive = Math.min(100, this.overdrive + 4.5 * spec.boostRate); sfxGraze() }
+        else if (!eb.grazed && d < 2.35) {
+          eb.grazed = true
+          this.score += 45
+          this.overdrive = Math.min(100, this.overdrive + 4.5 * spec.boostRate)
+          this.spawnBurst(eb.pos.clone(), "#7dd3fc", 6, 9)
+          sfxGraze()
+        }
       }
       if (eb.life <= 0 || eb.pos.z > 14) { this.scene.remove(eb.group); this.enemyBullets.splice(i, 1) }
     }
@@ -1779,7 +1791,7 @@ export class SkyDriftEngine {
         pr.z -= 260
         const side = Math.random() < 0.5 ? -1 : 1
         pr.baseY = -4.0 + Math.random() * 13.0
-        const x = side * (22 + Math.random() * 34)
+        const x = side * (28 + Math.random() * 32)
         if (pr.sceneId !== sceneCfg.id) {
           this.scene.remove(pr.rig.group)
           disposeObjectTree(pr.rig.group)

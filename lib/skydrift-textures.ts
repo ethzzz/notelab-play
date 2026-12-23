@@ -541,7 +541,7 @@ export function createSkyTextures(): SkyTextures {
   const glowSprite = createGlowSpriteTexture()
   const cloudPuff = createCloudPuffTexture()
 
-  const z = createCraftLiveryMaps("zephyr", "#cbd5e1", "#0ea5e9", "#0f172a", "#38bdf8", "ZP-01")
+  const z = createCraftLiveryMaps("zephyr", "#8ea0b5", "#0ea5e9", "#0f172a", "#38bdf8", "ZP-01")
   const s = createCraftLiveryMaps("solaris", "#2c384a", "#f97316", "#fbbf24", "#fbbf24", "SL-07")
   const a = createCraftLiveryMaps("astral", "#281e4f", "#a855f7", "#22d3ee", "#22d3ee", "AS-09")
 

@@ -395,6 +395,11 @@ export default function SkyDriftPage() {
       {/* 通透主菜单：零遮挡欣赏 3D 飞艇与浮空群岛 */}
       {snap.phase === "menu" && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-4 pt-16 sm:p-8 sm:pt-20">
+          {/* 顶部左侧轻柔渐暗晕影，保障明亮天穹下标题与副标题清晰易读 */}
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-56"
+            style={{ background: "radial-gradient(ellipse 60% 100% at 14% 18%, rgba(4,9,22,0.52) 0%, rgba(4,9,22,0.0) 100%)" }}
+          />
           <div className="mx-auto flex w-full max-w-5xl items-start justify-between gap-4">
             <div className="drop-shadow-[0_2px_16px_rgba(15,23,42,0.55)]">
               <div className="inline-flex items-center gap-1.5 rounded-full border border-white/35 bg-slate-950/35 px-3 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.2em] text-amber-100 backdrop-blur-md">

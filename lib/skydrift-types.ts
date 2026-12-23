@@ -67,7 +67,7 @@ export const CRAFT_SPECS: Record<CraftId, CraftSpec> = {
     name: "苍穹号",
     tag: "均衡 · 脉冲",
     desc: "钛银隐身流线机身，4 点护盾搭配双联脉冲，稳健全能",
-    bodyColor: "#94a3b8",
+    bodyColor: "#788aa1",
     accentColor: "#0ea5e9",
     canopyColor: "#0284c7",
     glowColor: "#38bdf8",

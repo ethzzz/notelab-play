@@ -243,6 +243,7 @@ export function createCloudOcean() {
     uCloudRim: { value: new THREE.Color("#38bdf8") },
     uAccentGlow: { value: new THREE.Color("#38bdf8") },
     uFogColor: { value: new THREE.Color("#08182d") },
+    uHorizon: { value: new THREE.Color("#0d3a5c") },
     uSpeedOffset: { value: 0 },
   }
 
@@ -308,6 +309,7 @@ export function createCloudOcean() {
       uniform vec3 uCloudRim;
       uniform vec3 uAccentGlow;
       uniform vec3 uFogColor;
+      uniform vec3 uHorizon;
       varying vec2 vWorldXZ;
       varying float vHeight;
       varying float vDist;
@@ -378,8 +380,11 @@ export function createCloudOcean() {
           col += vec3(1.0, 0.85, 0.38) * smoothstep(0.78, 0.99, detail * vHeight) * 0.22;
         }
 
-        float fogFactor = smoothstep(66.0, 222.0, vDist);
-        col = mix(col, uFogColor, fogFactor);
+        float fogFactor = smoothstep(66.0, 212.0, vDist);
+        vec3 midHaze = mix(uFogColor, uHorizon, 0.42);
+        col = mix(col, midHaze, fogFactor);
+        float skyBlend = smoothstep(186.0, 298.0, vDist);
+        col = mix(col, uHorizon, skyBlend);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -456,26 +461,26 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
     map: tex.liveries[spec.id],
     emissive: new THREE.Color("#ffffff"),
     emissiveMap: tex.craftEmissive[spec.id],
-    emissiveIntensity: 1.35,
+    emissiveIntensity: 1.08,
     normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.5, 0.5),
+    normalScale: new THREE.Vector2(0.55, 0.55),
     roughnessMap: tex.panelRough,
     roughness: 1.0,
-    metalness: isSolaris ? 0.7 : 0.56,
-    clearcoat: 0.94,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 1.35,
+    metalness: isSolaris ? 0.72 : 0.62,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.14,
+    envMapIntensity: 0.88,
   })
   const plainBodyMat = new THREE.MeshPhysicalMaterial({
     color: spec.bodyColor,
     normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.28, 0.28),
+    normalScale: new THREE.Vector2(0.32, 0.32),
     roughnessMap: tex.panelRough,
-    roughness: 0.78,
-    metalness: isSolaris ? 0.68 : 0.54,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.11,
-    envMapIntensity: 1.25,
+    roughness: 0.82,
+    metalness: isSolaris ? 0.7 : 0.6,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.15,
+    envMapIntensity: 0.82,
   })
   const accentMat = new THREE.MeshPhysicalMaterial({
     color: spec.accentColor,
@@ -514,13 +519,13 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
   const glowMat = new THREE.MeshStandardMaterial({
     color: spec.glowColor,
     emissive: spec.glowColor,
-    emissiveIntensity: 2.6,
-    roughness: 0.12,
+    emissiveIntensity: 2.15,
+    roughness: 0.14,
   })
   const innerWhiteMat = new THREE.MeshBasicMaterial({
-    color: "#ffffff",
+    color: "#f0f9ff",
     transparent: true,
-    opacity: 0.96,
+    opacity: 0.86,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   })
@@ -602,9 +607,9 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
 
   const strobes: THREE.Sprite[] = []
   const dorsalStrobe = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: tex.glowSprite, color: spec.glowColor, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.SpriteMaterial({ map: tex.glowSprite, color: spec.glowColor, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false }),
   )
-  dorsalStrobe.position.set(0, 0.78, 1.44); dorsalStrobe.scale.set(0.38, 0.38, 1)
+  dorsalStrobe.position.set(0, 0.78, 1.44); dorsalStrobe.scale.set(0.28, 0.28, 1)
   root.add(dorsalStrobe); strobes.push(dorsalStrobe)
 
   // 座舱内饰 + 气泡玻璃罩 + 金属拱筋
@@ -715,9 +720,9 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
     const navBulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 10), new THREE.MeshBasicMaterial({ color: navColor }))
     navBulb.position.set(side * wingTipX, 0.04, wingTipZ); root.add(navBulb)
     const navSprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: tex.glowSprite, color: navColor, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
+      new THREE.SpriteMaterial({ map: tex.glowSprite, color: navColor, transparent: true, opacity: 0.76, blending: THREE.AdditiveBlending, depthWrite: false }),
     )
-    navSprite.position.set(side * wingTipX, 0.04, wingTipZ); navSprite.scale.set(0.48, 0.48, 1)
+    navSprite.position.set(side * wingTipX, 0.04, wingTipZ); navSprite.scale.set(0.32, 0.32, 1)
     root.add(navSprite); strobes.push(navSprite)
 
     if (isSolaris) {
@@ -773,12 +778,52 @@ export function createGliderMesh(spec: CraftSpec, tex: SkyTextures): GliderRig {
 
   const makeFlame = (radius: number, length: number) => {
     const fg = new THREE.Group()
-    const og = new THREE.ConeGeometry(radius, length, 18, 1, true); og.rotateX(Math.PI / 2); og.translate(0, 0, length * 0.5)
-    fg.add(new THREE.Mesh(og, new THREE.MeshBasicMaterial({ color: spec.glowColor, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })))
-    const cg = new THREE.ConeGeometry(radius * 0.52, length * 0.68, 14, 1, true); cg.rotateX(Math.PI / 2); cg.translate(0, 0, length * 0.34)
-    fg.add(new THREE.Mesh(cg, innerWhiteMat))
-    const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: spec.glowColor, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }))
-    fl.scale.set(radius * 5.2, radius * 5.2, 1); fl.position.z = 0.04; fg.add(fl)
+    // 外层水滴流线离子羽流（取代生硬三角圆锥）
+    const outerGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(radius * 0.92, 0),
+      new THREE.Vector2(radius * 1.0, length * 0.14),
+      new THREE.Vector2(radius * 0.68, length * 0.42),
+      new THREE.Vector2(radius * 0.3, length * 0.74),
+      new THREE.Vector2(0.0, length),
+    ], 20)
+    outerGeo.rotateX(Math.PI / 2)
+    fg.add(new THREE.Mesh(outerGeo, new THREE.MeshBasicMaterial({
+      color: spec.glowColor,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })))
+    // 内层高亮激波核
+    const coreGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(radius * 0.46, 0.02),
+      new THREE.Vector2(radius * 0.38, length * 0.24),
+      new THREE.Vector2(radius * 0.16, length * 0.44),
+      new THREE.Vector2(0.0, length * 0.56),
+    ], 14)
+    coreGeo.rotateX(Math.PI / 2)
+    fg.add(new THREE.Mesh(coreGeo, innerWhiteMat))
+    // 双段马赫环（Mach shock diamonds）
+    const diamondGeo = new THREE.OctahedronGeometry(radius * 0.28, 0)
+    diamondGeo.scale(0.95, 0.95, 1.9)
+    for (const f of [0.23, 0.45]) {
+      const dm = new THREE.Mesh(diamondGeo, innerWhiteMat)
+      dm.position.z = length * f
+      fg.add(dm)
+    }
+    // 收敛喷口辉光（克制半径避免淹没垂尾）
+    const fl = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex.glowSprite,
+      color: spec.glowColor,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }))
+    fl.scale.set(radius * 3.1, radius * 3.1, 1)
+    fl.position.z = 0.05
+    fg.add(fl)
     return fg
   }
 
