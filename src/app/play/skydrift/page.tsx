@@ -35,6 +35,7 @@ import {
 } from "@play/lib/skydrift-types"
 import { isSkyMuted, setSkyMuted } from "@play/lib/skydrift-audio"
 import { blankSkySave, loadSkySave, saveSkySave, type SkyDriftSave } from "@play/lib/skydrift-save"
+import { SCENES, SCENE_ORDER } from "@play/lib/skydrift-scenes"
 
 const INIT_SNAP: SkySnapshot = {
   phase: "menu",
@@ -74,6 +75,7 @@ export default function SkyDriftPage() {
 
   const [snap, setSnap] = useState<SkySnapshot>(INIT_SNAP)
   const [craft, setCraft] = useState<CraftId>("zephyr")
+  const [sector, setSector] = useState(1)
   const [save, setSave] = useState<SkyDriftSave>(blankSkySave())
   const [finish, setFinish] = useState<(SkyFinishSummary & { newBest: boolean }) | null>(null)
   const [muted, setMuted] = useState(false)
@@ -153,11 +155,16 @@ export default function SkyDriftPage() {
     engineRef.current?.setCraft(id)
   }
 
+  const pickSector = (stageNum: number) => {
+    setSector(stageNum)
+    engineRef.current?.previewStage(stageNum)
+  }
+
   const startGame = useCallback(() => {
     setFinish(null)
-    engineRef.current?.startRun()
-    track("game_start", { game_code: GAME_CODE, craft })
-  }, [craft])
+    engineRef.current?.startRun(sector)
+    track("game_start", { game_code: GAME_CODE, craft, stage: sector })
+  }, [craft, sector])
 
   // 快捷启动与重开：菜单态 Enter 出击，结算态 R 再次出击
   useEffect(() => {
@@ -397,8 +404,8 @@ export default function SkyDriftPage() {
               <h1 className="mt-2 text-4xl font-black tracking-tight text-white sm:text-5xl">
                 星海巡航
               </h1>
-              <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-white/92 sm:text-sm">
-                驾驭未来翼艇穿梭星轨夜航、量子霓城、苍穹裂隙与渊海磁暴，迎击四类敌机编队与巨型浮空战舰 BOSS。
+              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-white/92 sm:text-sm">
+                驾驭未来翼艇穿梭星轨夜航、量子霓城、苍穹裂隙、渊海磁暴与恒星日冕，迎击六类敌机、五型弹幕与五大巨型战舰 BOSS。
               </p>
             </div>
 
@@ -425,8 +432,53 @@ export default function SkyDriftPage() {
             </div>
           </div>
 
-          {/* 底部：3 架流线战机切换 + 机体属性芯片 + 出击按钮（独立 z-30 防事件干扰） */}
+          {/* 底部：5 战区直选预览 + 3 架流线战机切换 + 出击按钮（独立 z-30 防事件干扰） */}
           <div className="pointer-events-auto relative z-30 mx-auto flex w-full max-w-3xl flex-col gap-2.5 rounded-2xl border border-white/28 bg-slate-950/52 p-3.5 shadow-2xl backdrop-blur-xl sm:p-4">
+            <div className="grid grid-cols-5 gap-1.5 border-b border-white/10 pb-2.5">
+              {SCENE_ORDER.map((id, idx) => {
+                const sc = SCENES[id]
+                const stageNum = idx + 1
+                const active = sector === stageNum
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => pickSector(stageNum)}
+                    title={`${sc.code} · ${sc.name}（BOSS：${sc.bossName}）`}
+                    className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-center transition sm:flex-row sm:gap-1.5 ${
+                      active
+                        ? "bg-white/18 text-white shadow-sm"
+                        : "border-white/12 bg-white/5 text-white/70 hover:border-white/35 hover:bg-white/10 hover:text-white"
+                    }`}
+                    style={
+                      active
+                        ? {
+                            borderColor: sc.accentGlow,
+                            boxShadow: `0 0 12px ${sc.accentGlow}44`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{
+                          background: sc.accentGlow,
+                          boxShadow: active ? `0 0 6px ${sc.accentGlow}` : undefined,
+                        }}
+                      />
+                      <span className="font-mono text-[9.5px] font-bold opacity-75 sm:text-[10px]">
+                        0{stageNum}
+                      </span>
+                    </span>
+                    <span className="whitespace-nowrap text-[10.5px] font-bold sm:text-[11px]">
+                      {sc.short}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-2">
                 {CRAFT_ORDER.map((id) => {

@@ -1,14 +1,19 @@
-// 《星海巡航》多场景 / 多关卡 / 多敌机 声明式配置注册表
-// 扩展新关卡、新场景或新敌机时，只需在此新增条目并在网格工厂注册对应模型即可，无需改动引擎主循环。
+// 《星海巡航》多场景 / 多关卡 / 多敌机 / 多弹幕 / 多 BOSS 声明式配置注册表
+// 扩展新关卡、新场景、新敌机、新弹幕或新 BOSS 时，只需在此增删条目并在网格工厂注册对应模型。
 
-export type SceneId = "orbital" | "cyber" | "rift" | "abyss"
-export type EnemyKind = "interceptor" | "viper" | "gunship" | "weaver"
-export type PropKind = "citadel" | "relay" | "monolith"
+export type SceneId = "orbital" | "cyber" | "rift" | "abyss" | "solar"
+export type EnemyKind = "interceptor" | "viper" | "gunship" | "weaver" | "bomber" | "lancer"
+export type PropKind = "citadel" | "relay" | "monolith" | "crystalSpire" | "solarRing"
+export type BulletStyle = "plasma" | "needle" | "ember" | "arc" | "solar"
+export type BossArchetype = "cruiser" | "carrier" | "fortress" | "leviathan" | "sovereign"
 
 export interface SceneConfig {
   id: SceneId
   name: string
+  short: string
   code: string
+  /** 地表/云海着色模式：0=星轨云海微光城簇 1=霓虹云下都会 2=熔岩裂谷 3=渊海雷暴洋面 4=日冕黑曜尘海 */
+  terrainMode: number
   zenith: string
   horizon: string
   sunColor: string
@@ -17,8 +22,10 @@ export interface SceneConfig {
   cloudTop: string
   cloudBot: string
   cloudRim: string
-  gridColor: string
-  gridAlpha: number
+  accentGlow: string
+  ambientMoteColor: string
+  enemyHullTint: string
+  enemyAccentTint: string
   ambientColor: string
   ambientIntensity: number
   keyLightColor: string
@@ -29,47 +36,60 @@ export interface SceneConfig {
   planetColor: string
   planetRingColor: string
   planetGlowColor: string
+  planetPos: [number, number, number]
+  planetRingTilt: number
   bloomStrength: number
   propWeights: Array<{ kind: PropKind; weight: number }>
+  bossArchetype: BossArchetype
+  bossBulletStyle: BulletStyle
   bossHull: string
   bossAccent: string
   bossGlow: string
   bossName: string
 }
 
-export const SCENE_ORDER: SceneId[] = ["orbital", "cyber", "rift", "abyss"]
+export const SCENE_ORDER: SceneId[] = ["orbital", "cyber", "rift", "abyss", "solar"]
+export const STAGE_COUNT = 5
 
 export const SCENES: Record<SceneId, SceneConfig> = {
   orbital: {
     id: "orbital",
     name: "星轨夜航",
+    short: "星轨",
     code: "SECTOR 01",
+    terrainMode: 0,
     zenith: "#040916",
-    horizon: "#0b3556",
-    sunColor: "#7dd3fc",
-    fogColor: "#08172b",
-    fogDensity: 0.0042,
-    cloudTop: "#112f4f",
-    cloudBot: "#040a17",
+    horizon: "#0d3a5c",
+    sunColor: "#93e2ff",
+    fogColor: "#08182d",
+    fogDensity: 0.004,
+    cloudTop: "#163b5e",
+    cloudBot: "#040a16",
     cloudRim: "#38bdf8",
-    gridColor: "#22d3ee",
-    gridAlpha: 0.22,
-    ambientColor: "#5c92c9",
-    ambientIntensity: 0.65,
+    accentGlow: "#38bdf8",
+    ambientMoteColor: "#7dd3fc",
+    enemyHullTint: "#232f42",
+    enemyAccentTint: "#f43f5e",
+    ambientColor: "#6399cf",
+    ambientIntensity: 0.68,
     keyLightColor: "#c7e9ff",
-    keyLightIntensity: 1.9,
+    keyLightIntensity: 1.95,
     rimLightColor: "#38bdf8",
-    rimLightIntensity: 2.0,
-    starAlpha: 0.95,
-    planetColor: "#1d4e78",
+    rimLightIntensity: 2.05,
+    starAlpha: 0.96,
+    planetColor: "#1d527d",
     planetRingColor: "#7dd3fc",
     planetGlowColor: "#38bdf8",
-    bloomStrength: 0.42,
+    planetPos: [-56, 35, -198],
+    planetRingTilt: 0.41,
+    bloomStrength: 0.4,
     propWeights: [
-      { kind: "citadel", weight: 45 },
-      { kind: "relay", weight: 30 },
-      { kind: "monolith", weight: 25 },
+      { kind: "citadel", weight: 44 },
+      { kind: "relay", weight: 32 },
+      { kind: "monolith", weight: 24 },
     ],
+    bossArchetype: "cruiser",
+    bossBulletStyle: "plasma",
     bossHull: "#1c2638",
     bossAccent: "#f43f5e",
     bossGlow: "#fb7185",
@@ -78,107 +98,174 @@ export const SCENES: Record<SceneId, SceneConfig> = {
   cyber: {
     id: "cyber",
     name: "量子霓城",
+    short: "霓城",
     code: "SECTOR 02",
+    terrainMode: 1,
     zenith: "#090418",
-    horizon: "#3d1261",
+    horizon: "#401266",
     sunColor: "#f0abfc",
-    fogColor: "#180a2e",
-    fogDensity: 0.0044,
-    cloudTop: "#2b134a",
+    fogColor: "#190a30",
+    fogDensity: 0.0043,
+    cloudTop: "#2c134d",
     cloudBot: "#070312",
-    cloudRim: "#d946ef",
-    gridColor: "#e879f9",
-    gridAlpha: 0.26,
-    ambientColor: "#9a7be0",
-    ambientIntensity: 0.62,
+    cloudRim: "#e879f9",
+    accentGlow: "#22d3ee",
+    ambientMoteColor: "#f0abfc",
+    enemyHullTint: "#21153b",
+    enemyAccentTint: "#e879f9",
+    ambientColor: "#9c7ee3",
+    ambientIntensity: 0.64,
     keyLightColor: "#f5d0fe",
-    keyLightIntensity: 1.85,
+    keyLightIntensity: 1.9,
     rimLightColor: "#22d3ee",
-    rimLightIntensity: 2.1,
+    rimLightIntensity: 2.15,
     starAlpha: 0.88,
-    planetColor: "#4c1d95",
+    planetColor: "#581c87",
     planetRingColor: "#f472b6",
     planetGlowColor: "#e879f9",
-    bloomStrength: 0.46,
+    planetPos: [58, 32, -205],
+    planetRingTilt: 0.34,
+    bloomStrength: 0.44,
     propWeights: [
-      { kind: "relay", weight: 40 },
-      { kind: "monolith", weight: 35 },
-      { kind: "citadel", weight: 25 },
+      { kind: "relay", weight: 42 },
+      { kind: "monolith", weight: 36 },
+      { kind: "citadel", weight: 22 },
     ],
-    bossHull: "#1d1433",
+    bossArchetype: "carrier",
+    bossBulletStyle: "needle",
+    bossHull: "#1b1233",
     bossAccent: "#d946ef",
     bossGlow: "#22d3ee",
-    bossName: "烈焰空母 · 霓穹号",
+    bossName: "霓穹星母 · 幻光翼",
   },
   rift: {
     id: "rift",
     name: "苍穹裂隙",
+    short: "裂隙",
     code: "SECTOR 03",
-    zenith: "#070a12",
-    horizon: "#4f2114",
+    terrainMode: 2,
+    zenith: "#08080f",
+    horizon: "#592212",
     sunColor: "#fdba74",
-    fogColor: "#1c1114",
-    fogDensity: 0.0046,
-    cloudTop: "#331e1f",
-    cloudBot: "#080a12",
-    cloudRim: "#f97316",
-    gridColor: "#fb923c",
-    gridAlpha: 0.2,
-    ambientColor: "#ad8978",
-    ambientIntensity: 0.64,
+    fogColor: "#211112",
+    fogDensity: 0.0045,
+    cloudTop: "#2b1b1d",
+    cloudBot: "#08080f",
+    cloudRim: "#fb923c",
+    accentGlow: "#f97316",
+    ambientMoteColor: "#fb923c",
+    enemyHullTint: "#2c1e1b",
+    enemyAccentTint: "#f97316",
+    ambientColor: "#b58b77",
+    ambientIntensity: 0.66,
     keyLightColor: "#fed7aa",
-    keyLightIntensity: 1.95,
+    keyLightIntensity: 2.0,
     rimLightColor: "#f59e0b",
-    rimLightIntensity: 1.95,
-    starAlpha: 0.8,
+    rimLightIntensity: 2.0,
+    starAlpha: 0.78,
     planetColor: "#7c2d12",
     planetRingColor: "#fdba74",
     planetGlowColor: "#f97316",
-    bloomStrength: 0.44,
+    planetPos: [-48, 30, -190],
+    planetRingTilt: 0.46,
+    bloomStrength: 0.43,
     propWeights: [
-      { kind: "monolith", weight: 45 },
-      { kind: "citadel", weight: 35 },
-      { kind: "relay", weight: 20 },
+      { kind: "monolith", weight: 42 },
+      { kind: "solarRing", weight: 32 },
+      { kind: "citadel", weight: 26 },
     ],
-    bossHull: "#1a202c",
+    bossArchetype: "fortress",
+    bossBulletStyle: "ember",
+    bossHull: "#211b1e",
     bossAccent: "#f97316",
     bossGlow: "#fbbf24",
-    bossName: "星渊旗舰 · 曜冕号",
+    bossName: "熔穹要塞 · 烬冕号",
   },
   abyss: {
     id: "abyss",
     name: "渊海磁暴",
+    short: "磁暴",
     code: "SECTOR 04",
+    terrainMode: 3,
     zenith: "#020e12",
-    horizon: "#0d4a4c",
+    horizon: "#0d4f52",
     sunColor: "#5eead4",
-    fogColor: "#062126",
-    fogDensity: 0.0045,
-    cloudTop: "#0e3c42",
-    cloudBot: "#020a0d",
+    fogColor: "#062329",
+    fogDensity: 0.0044,
+    cloudTop: "#0f4247",
+    cloudBot: "#02090c",
     cloudRim: "#2dd4bf",
-    gridColor: "#34d399",
-    gridAlpha: 0.25,
-    ambientColor: "#5faea6",
-    ambientIntensity: 0.62,
+    accentGlow: "#2dd4bf",
+    ambientMoteColor: "#5eead4",
+    enemyHullTint: "#122a30",
+    enemyAccentTint: "#14b8a6",
+    ambientColor: "#61b5ac",
+    ambientIntensity: 0.65,
     keyLightColor: "#ccfbf1",
-    keyLightIntensity: 1.88,
+    keyLightIntensity: 1.9,
     rimLightColor: "#2dd4bf",
-    rimLightIntensity: 2.05,
+    rimLightIntensity: 2.1,
     starAlpha: 0.9,
-    planetColor: "#115e59",
+    planetColor: "#0f766e",
     planetRingColor: "#5eead4",
     planetGlowColor: "#14b8a6",
-    bloomStrength: 0.45,
+    planetPos: [44, 38, -210],
+    planetRingTilt: 0.37,
+    bloomStrength: 0.42,
     propWeights: [
-      { kind: "relay", weight: 38 },
-      { kind: "citadel", weight: 32 },
-      { kind: "monolith", weight: 30 },
+      { kind: "crystalSpire", weight: 44 },
+      { kind: "relay", weight: 32 },
+      { kind: "citadel", weight: 24 },
     ],
-    bossHull: "#0f2429",
+    bossArchetype: "leviathan",
+    bossBulletStyle: "arc",
+    bossHull: "#0d242b",
     bossAccent: "#14b8a6",
     bossGlow: "#5eead4",
-    bossName: "磁暴母舰 · 沧澜核",
+    bossName: "沧澜母舰 · 磁暴核",
+  },
+  solar: {
+    id: "solar",
+    name: "恒星日冕",
+    short: "日冕",
+    code: "SECTOR 05",
+    terrainMode: 4,
+    zenith: "#0f0906",
+    horizon: "#694112",
+    sunColor: "#fde047",
+    fogColor: "#26180a",
+    fogDensity: 0.0042,
+    cloudTop: "#3d2810",
+    cloudBot: "#0b0704",
+    cloudRim: "#fbbf24",
+    accentGlow: "#fde047",
+    ambientMoteColor: "#fde047",
+    enemyHullTint: "#261f16",
+    enemyAccentTint: "#eab308",
+    ambientColor: "#d4ab6a",
+    ambientIntensity: 0.66,
+    keyLightColor: "#fef08a",
+    keyLightIntensity: 2.05,
+    rimLightColor: "#fbbf24",
+    rimLightIntensity: 2.2,
+    starAlpha: 0.85,
+    planetColor: "#b45309",
+    planetRingColor: "#fde047",
+    planetGlowColor: "#f59e0b",
+    planetPos: [-22, 42, -215],
+    planetRingTilt: 0.28,
+    bloomStrength: 0.45,
+    propWeights: [
+      { kind: "solarRing", weight: 46 },
+      { kind: "monolith", weight: 30 },
+      { kind: "crystalSpire", weight: 24 },
+    ],
+    bossArchetype: "sovereign",
+    bossBulletStyle: "solar",
+    bossHull: "#1c1813",
+    bossAccent: "#f59e0b",
+    bossGlow: "#fef08a",
+    bossName: "恒星主宰 · 耀日神冕",
   },
 }
 
@@ -192,6 +279,7 @@ export interface EnemyArchetypeConfig {
   stayTime: number
   fireInterval: number
   bulletSpeed: number
+  bulletStyle: BulletStyle
   dropChance: number
   showHpBar: boolean
   swayX: number
@@ -205,12 +293,13 @@ export const ENEMY_ARCHETYPES: Record<EnemyKind, EnemyArchetypeConfig> = {
     kind: "interceptor",
     name: "镰翼拦截机",
     baseHp: 34,
-    hpPerStage: 16,
+    hpPerStage: 14,
     radius: 2.05,
     scoreValue: 180,
     stayTime: 10.5,
     fireInterval: 2.45,
     bulletSpeed: 26,
+    bulletStyle: "plasma",
     dropChance: 0.2,
     showHpBar: false,
     swayX: 3.1,
@@ -222,12 +311,13 @@ export const ENEMY_ARCHETYPES: Record<EnemyKind, EnemyArchetypeConfig> = {
     kind: "viper",
     name: "疾风毒蛇机",
     baseHp: 42,
-    hpPerStage: 18,
+    hpPerStage: 16,
     radius: 2.15,
     scoreValue: 260,
     stayTime: 9.2,
     fireInterval: 1.85,
-    bulletSpeed: 31,
+    bulletSpeed: 32,
+    bulletStyle: "needle",
     dropChance: 0.28,
     showHpBar: false,
     swayX: 5.4,
@@ -235,16 +325,35 @@ export const ENEMY_ARCHETYPES: Record<EnemyKind, EnemyArchetypeConfig> = {
     swayFreq: 2.6,
     overdriveGain: 8,
   },
+  lancer: {
+    kind: "lancer",
+    name: "磁暴相位猎机",
+    baseHp: 56,
+    hpPerStage: 19,
+    radius: 2.2,
+    scoreValue: 340,
+    stayTime: 9.6,
+    fireInterval: 1.75,
+    bulletSpeed: 35,
+    bulletStyle: "arc",
+    dropChance: 0.34,
+    showHpBar: false,
+    swayX: 4.5,
+    swayY: 1.25,
+    swayFreq: 2.15,
+    overdriveGain: 9.5,
+  },
   gunship: {
     kind: "gunship",
     name: "重装双体炮艇",
     baseHp: 145,
-    hpPerStage: 58,
+    hpPerStage: 50,
     radius: 2.9,
     scoreValue: 540,
     stayTime: 16,
-    fireInterval: 2.6,
+    fireInterval: 2.55,
     bulletSpeed: 25,
+    bulletStyle: "plasma",
     dropChance: 1.0,
     showHpBar: true,
     swayX: 2.2,
@@ -255,19 +364,38 @@ export const ENEMY_ARCHETYPES: Record<EnemyKind, EnemyArchetypeConfig> = {
   weaver: {
     kind: "weaver",
     name: "轨道棱镜炮台",
-    baseHp: 118,
-    hpPerStage: 46,
+    baseHp: 122,
+    hpPerStage: 42,
     radius: 2.55,
     scoreValue: 480,
     stayTime: 15,
-    fireInterval: 2.25,
+    fireInterval: 2.2,
     bulletSpeed: 23,
-    dropChance: 0.75,
+    bulletStyle: "arc",
+    dropChance: 0.78,
     showHpBar: true,
     swayX: 1.4,
     swayY: 1.15,
     swayFreq: 1.1,
     overdriveGain: 12,
+  },
+  bomber: {
+    kind: "bomber",
+    name: "熔核重型轰炸机",
+    baseHp: 175,
+    hpPerStage: 58,
+    radius: 3.1,
+    scoreValue: 660,
+    stayTime: 16.5,
+    fireInterval: 2.75,
+    bulletSpeed: 22,
+    bulletStyle: "ember",
+    dropChance: 1.0,
+    showHpBar: true,
+    swayX: 2.6,
+    swayY: 0.65,
+    swayFreq: 0.75,
+    overdriveGain: 16,
   },
 }
 
@@ -279,20 +407,18 @@ export interface StageConfig {
   squadInterval: number
   heavyInterval: number
   bossHpScale: number
-  /** 本关可刷新的轻型编队敌种池 */
   lightPool: EnemyKind[]
-  /** 本关可刷新的重型精英敌种池 */
   heavyPool: EnemyKind[]
 }
 
-const BASE_STAGES: StageConfig[] = [
+export const BASE_STAGES: StageConfig[] = [
   {
     stageIndex: 1,
     sceneId: "orbital",
     waveDuration: 34,
     maxActiveEnemies: 7,
     squadInterval: 4.9,
-    heavyInterval: 9.8,
+    heavyInterval: 9.6,
     bossHpScale: 1.0,
     lightPool: ["interceptor"],
     heavyPool: ["gunship"],
@@ -300,39 +426,50 @@ const BASE_STAGES: StageConfig[] = [
   {
     stageIndex: 2,
     sceneId: "cyber",
-    waveDuration: 36,
+    waveDuration: 35,
     maxActiveEnemies: 8,
-    squadInterval: 4.4,
-    heavyInterval: 8.8,
+    squadInterval: 4.3,
+    heavyInterval: 8.6,
     bossHpScale: 1.55,
-    lightPool: ["interceptor", "viper"],
-    heavyPool: ["gunship", "weaver"],
+    lightPool: ["viper", "interceptor"],
+    heavyPool: ["weaver", "gunship"],
   },
   {
     stageIndex: 3,
     sceneId: "rift",
-    waveDuration: 38,
+    waveDuration: 37,
     maxActiveEnemies: 9,
     squadInterval: 4.0,
     heavyInterval: 8.0,
     bossHpScale: 2.15,
-    lightPool: ["viper", "interceptor"],
-    heavyPool: ["weaver", "gunship"],
+    lightPool: ["interceptor", "viper"],
+    heavyPool: ["bomber", "gunship"],
   },
   {
     stageIndex: 4,
     sceneId: "abyss",
-    waveDuration: 40,
+    waveDuration: 38,
     maxActiveEnemies: 10,
     squadInterval: 3.7,
     heavyInterval: 7.4,
     bossHpScale: 2.75,
-    lightPool: ["viper", "interceptor"],
-    heavyPool: ["weaver", "gunship"],
+    lightPool: ["lancer", "viper"],
+    heavyPool: ["weaver", "bomber"],
+  },
+  {
+    stageIndex: 5,
+    sceneId: "solar",
+    waveDuration: 40,
+    maxActiveEnemies: 11,
+    squadInterval: 3.4,
+    heavyInterval: 6.9,
+    bossHpScale: 3.45,
+    lightPool: ["lancer", "viper", "interceptor"],
+    heavyPool: ["bomber", "weaver", "gunship"],
   },
 ]
 
-/** 根据关卡号动态获取配置（超过基础 4 关后无缝进入无尽 Mk 进阶循环） */
+/** 根据关卡号动态获取配置（超过基础 5 关后无缝进入无尽 Mk 进阶循环） */
 export function resolveStageConfig(stage: number): { cfg: StageConfig; scene: SceneConfig; tier: number; displayTitle: string } {
   const safe = Math.max(1, Math.floor(stage))
   const idx = (safe - 1) % BASE_STAGES.length
@@ -342,10 +479,10 @@ export function resolveStageConfig(stage: number): { cfg: StageConfig; scene: Sc
   const cfg: StageConfig = {
     ...base,
     stageIndex: safe,
-    maxActiveEnemies: Math.min(12, base.maxActiveEnemies + (tier - 1)),
-    squadInterval: Math.max(3.0, base.squadInterval - (tier - 1) * 0.3),
-    heavyInterval: Math.max(6.2, base.heavyInterval - (tier - 1) * 0.45),
-    bossHpScale: base.bossHpScale + (tier - 1) * 1.4,
+    maxActiveEnemies: Math.min(13, base.maxActiveEnemies + (tier - 1)),
+    squadInterval: Math.max(2.7, base.squadInterval - (tier - 1) * 0.3),
+    heavyInterval: Math.max(5.8, base.heavyInterval - (tier - 1) * 0.45),
+    bossHpScale: base.bossHpScale + (tier - 1) * 1.6,
   }
   const bossTitle = tier > 1 ? `${scene.bossName} Mk.${tier}` : scene.bossName
   return {

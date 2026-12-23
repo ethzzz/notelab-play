@@ -1,7 +1,7 @@
-// 《星海巡航》Three.js 3D 追尾空战射击引擎（多场景 / 多关卡 / 多敌机 / 半分辨率 UnrealBloom 后处理）
-// - 架构解耦：场景、关卡波次、敌机属性统一由 ./skydrift-scenes.ts 声明式驱动；
+// 《星海巡航》Three.js 3D 追尾空战射击引擎（5 大场景 / 无网格有机地表 / 6 类敌机 / 5 种弹幕 / 5 艘独立 BOSS）
+// - 架构解耦：场景、关卡波次、敌机与弹幕配置统一由 ./skydrift-scenes.ts 声明式驱动；
 // - PBR 贴图由 ./skydrift-textures.ts 烘焙（Sobel NormalMap + EmissiveMap）；
-// - 3D 模型由 ./skydrift-meshes.ts 统一工厂构建，零方块、零 GPU 泄漏。
+// - 3D 模型由 ./skydrift-meshes.ts 统一工厂构建，零方块、零底部网格、零 GPU 泄漏。
 
 import * as THREE from "three"
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js"
@@ -26,12 +26,14 @@ import {
   pickSceneProp,
   resolveStageConfig,
   SCENES,
+  type BossArchetype,
+  type BulletStyle,
   type EnemyKind,
   type SceneConfig,
   type SceneId,
 } from "./skydrift-scenes"
 import {
-  createBossMesh,
+  createBossMeshByArchetype,
   createCloudOcean,
   createCrystalMesh,
   createEnemyMeshByKind,
@@ -131,6 +133,8 @@ interface EnemyItem {
 
 interface BossState {
   rig: BossRig
+  archetype: BossArchetype
+  bulletStyle: BulletStyle
   name: string
   x: number
   y: number
@@ -160,10 +164,12 @@ interface PlayerBullet {
 
 interface EnemyBullet {
   group: THREE.Group
+  style: BulletStyle
   pos: THREE.Vector3
   vel: THREE.Vector3
   life: number
   grazed: boolean
+  splitPending: boolean
 }
 
 interface PickupItem {
@@ -196,7 +202,6 @@ interface PropItem {
   scale: number
 }
 
-/** 动态翼尖涡流拉烟带（AdditiveBlending + 顶点色渐变淡出，零 GC） */
 class WingTrail {
   public readonly mesh: THREE.Mesh
   private readonly segs: number
@@ -284,14 +289,19 @@ export class SkyDriftEngine {
   private tipWorldL = new THREE.Vector3()
   private tipWorldR = new THREE.Vector3()
 
-  // 共享弹幕几何与材质
+  // 共享玩家弹幕池
   private boltGeo: THREE.CapsuleGeometry
   private railGeo: THREE.CapsuleGeometry
   private bulletMats: Record<WeaponId, THREE.MeshBasicMaterial>
-  private enemyBulletCoreGeo: THREE.SphereGeometry
-  private enemyBulletCoreMat: THREE.MeshBasicMaterial
-  private enemyBulletShellGeo: THREE.SphereGeometry
-  private enemyBulletShellMat: THREE.MeshBasicMaterial
+
+  // 共享 5 种敌方关卡弹幕池
+  private ebCoreGeo: THREE.SphereGeometry
+  private ebCoreMat: THREE.MeshBasicMaterial
+  private ebShellGeo: THREE.SphereGeometry
+  private ebNeedleGeo: THREE.CapsuleGeometry
+  private ebArcGeo: THREE.OctahedronGeometry
+  private ebSolarRingGeo: THREE.TorusGeometry
+  private ebMats: Record<BulletStyle, THREE.MeshBasicMaterial>
 
   private gates: GateItem[] = []
   private crystals: CrystalItem[] = []
@@ -303,15 +313,18 @@ export class SkyDriftEngine {
   private pickups: PickupItem[] = []
   private props: PropItem[] = []
   private particles: BurstParticle[] = []
+  private blastRingGeo = new THREE.TorusGeometry(1, 0.08, 8, 36)
+  private blastRings: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number }> = []
   private nextBulletId = 1
   private nextEnemyId = 1
 
   private windLines: THREE.LineSegments
   private windSpeeds: Float32Array
   private windLengths: Float32Array
+  private motes: THREE.Points
+  private moteVel: Float32Array
+  private moteMat: THREE.PointsMaterial
   private burstGeo = new THREE.SphereGeometry(0.22, 8, 8)
-  private blastRingGeo = new THREE.TorusGeometry(1, 0.08, 8, 36)
-  private blastRings: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number }> = []
   private shockwaveRing: THREE.Mesh
   private empDome: THREE.Mesh
 
@@ -323,6 +336,7 @@ export class SkyDriftEngine {
   // 游戏状态
   private phase: GamePhase = "menu"
   private craftId: CraftId = "zephyr"
+  private selectedStartStage = 1
   private px = 0
   private py = 5.4
   private vx = 0
@@ -354,7 +368,7 @@ export class SkyDriftEngine {
   // 波次导演器
   private stageWaveTime = 0
   private squadCd = 1.4
-  private heavyCd = 8.0
+  private heavyCd = 7.8
   private bossWarningTimer = 0
   private sectorBannerTimer = 0
   private sectorBannerText = ""
@@ -365,7 +379,6 @@ export class SkyDriftEngine {
   private ringZCursor = -85
   private lastSnapAt = 0
 
-  // 输入
   private keys = new Set<string>()
   private pointerTarget: { x: number; y: number } | null = null
   private pointerActive = false
@@ -382,13 +395,15 @@ export class SkyDriftEngine {
   private cCloudTop = new THREE.Color()
   private cCloudBot = new THREE.Color()
   private cCloudRim = new THREE.Color()
-  private cGrid = new THREE.Color()
+  private cAccent = new THREE.Color()
   private cAmbient = new THREE.Color()
   private cKey = new THREE.Color()
   private cRim = new THREE.Color()
   private cPlanet = new THREE.Color()
   private cPlanetRing = new THREE.Color()
   private cPlanetGlow = new THREE.Color()
+  private cMote = new THREE.Color()
+  private vPlanetPos = new THREE.Vector3(-56, 35, -198)
   private vTemp = new THREE.Vector3()
 
   constructor(
@@ -419,10 +434,9 @@ export class SkyDriftEngine {
 
     const w = Math.max(240, container.clientWidth)
     const h = Math.max(180, container.clientHeight)
-    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.4, 460)
+    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.4, 480)
     this.renderer.setSize(w, h)
 
-    // 半分辨率 Selective UnrealBloomPass（只泛光霓虹光束、尾焰、能源导槽，兼顾手机帧率与锐度）
     try {
       const comp = new EffectComposer(this.renderer)
       comp.addPass(new RenderPass(this.scene, this.camera))
@@ -464,7 +478,6 @@ export class SkyDriftEngine {
     this.rimLight.position.set(-14, 10, 26)
     this.scene.add(this.rimLight)
 
-    // 天空 / 星际环行星 / 能量网格云海
     this.textures = createSkyTextures()
     this.skyDome = createSkyDome()
     this.scene.add(this.skyDome.mesh)
@@ -494,7 +507,7 @@ export class SkyDriftEngine {
     this.trailR.reset(this.tipWorldR)
     this.scene.add(this.trailL.mesh, this.trailR.mesh)
 
-    // 共享弹幕几何与材质
+    // 共享玩家弹幕
     this.boltGeo = new THREE.CapsuleGeometry(0.14, 1.45, 4, 8)
     this.boltGeo.rotateX(Math.PI / 2)
     this.railGeo = new THREE.CapsuleGeometry(0.16, 2.35, 4, 8)
@@ -504,12 +517,22 @@ export class SkyDriftEngine {
       spread: new THREE.MeshBasicMaterial({ color: "#fde047" }),
       rail: new THREE.MeshBasicMaterial({ color: "#e879f9" }),
     }
-    this.enemyBulletCoreGeo = new THREE.SphereGeometry(0.32, 10, 8)
-    this.enemyBulletCoreMat = new THREE.MeshBasicMaterial({ color: "#fff5f5" })
-    this.enemyBulletShellGeo = new THREE.SphereGeometry(0.58, 10, 8)
-    this.enemyBulletShellMat = new THREE.MeshBasicMaterial({
-      color: "#fb7185", transparent: true, opacity: 0.82, blending: THREE.AdditiveBlending, depthWrite: false,
-    })
+
+    // 共享 5 种敌方弹幕造型与材质
+    this.ebCoreGeo = new THREE.SphereGeometry(0.32, 10, 8)
+    this.ebCoreMat = new THREE.MeshBasicMaterial({ color: "#fff8f8" })
+    this.ebShellGeo = new THREE.SphereGeometry(0.58, 10, 8)
+    this.ebNeedleGeo = new THREE.CapsuleGeometry(0.16, 1.35, 4, 8)
+    this.ebNeedleGeo.rotateX(Math.PI / 2)
+    this.ebArcGeo = new THREE.OctahedronGeometry(0.46, 0)
+    this.ebSolarRingGeo = new THREE.TorusGeometry(0.58, 0.08, 6, 18)
+    this.ebMats = {
+      plasma: new THREE.MeshBasicMaterial({ color: "#fb7185", transparent: true, opacity: 0.84, blending: THREE.AdditiveBlending, depthWrite: false }),
+      needle: new THREE.MeshBasicMaterial({ color: "#e879f9", transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+      ember: new THREE.MeshBasicMaterial({ color: "#f97316", transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }),
+      arc: new THREE.MeshBasicMaterial({ color: "#2dd4bf", transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+      solar: new THREE.MeshBasicMaterial({ color: "#fde047", transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }),
+    }
 
     this.shockwaveRing = new THREE.Mesh(
       new THREE.TorusGeometry(1.6, 0.12, 10, 44),
@@ -523,6 +546,7 @@ export class SkyDriftEngine {
     )
     this.scene.add(this.empDome)
 
+    // 高速速度丝线
     const windCount = 96
     const windPos = new Float32Array(windCount * 2 * 3)
     this.windSpeeds = new Float32Array(windCount)
@@ -544,6 +568,30 @@ export class SkyDriftEngine {
     )
     this.scene.add(this.windLines)
 
+    // 场景氛围漂浮微粒（星尘 / 霓虹粒子 / 熔火灰烬 / 磁暴孢子 / 日冕金芒）
+    const moteCount = 110
+    const motePos = new Float32Array(moteCount * 3)
+    this.moteVel = new Float32Array(moteCount)
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * 58
+      motePos[i * 3 + 1] = -2 + Math.random() * 22
+      motePos[i * 3 + 2] = -Math.random() * 120
+      this.moteVel[i] = 0.4 + Math.random() * 0.9
+    }
+    const moteGeo = new THREE.BufferGeometry()
+    moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3))
+    this.moteMat = new THREE.PointsMaterial({
+      map: this.textures.glowSprite,
+      color: firstScene.ambientMoteColor,
+      size: 0.85,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    this.motes = new THREE.Points(moteGeo, this.moteMat)
+    this.scene.add(this.motes)
+
     this.initProps(firstScene)
 
     this.ro = new ResizeObserver(() => this.handleResize())
@@ -564,7 +612,7 @@ export class SkyDriftEngine {
       const scale = 0.88 + Math.random() * 1.25
       const seed = i + 1
       const kind = pickSceneProp(sceneCfg)
-      const rig = createScenePropMesh(kind, this.textures, scale, seed, sceneCfg.cloudRim)
+      const rig = createScenePropMesh(kind, this.textures, scale, seed, sceneCfg.accentGlow)
       const x = side * (22 + Math.random() * 34)
       const y = -4.0 + Math.random() * 13.0
       const z = -26 - i * 32
@@ -572,6 +620,30 @@ export class SkyDriftEngine {
       this.scene.add(rig.group)
       this.props.push({ rig, sceneId: sceneCfg.id, z, baseY: y, phase: Math.random() * Math.PI * 2, seed, scale })
     }
+  }
+
+  private rebuildAllProps(sceneCfg: SceneConfig): void {
+    for (const pr of this.props) {
+      const prevX = pr.rig.group.position.x
+      this.scene.remove(pr.rig.group)
+      disposeObjectTree(pr.rig.group)
+      const kind = pickSceneProp(sceneCfg)
+      pr.rig = createScenePropMesh(kind, this.textures, pr.scale, pr.seed, sceneCfg.accentGlow)
+      pr.sceneId = sceneCfg.id
+      pr.rig.group.position.set(prevX, pr.baseY, pr.z)
+      this.scene.add(pr.rig.group)
+    }
+  }
+
+  /** 在机库实时切换预览不同战区地图（并作为下次出击起点） */
+  public previewStage(stageNum: number): void {
+    const safe = Math.max(1, Math.min(5, Math.floor(stageNum)))
+    this.selectedStartStage = safe
+    this.stage = safe
+    const { scene } = resolveStageConfig(safe)
+    this.applySceneImmediate(scene)
+    this.rebuildAllProps(scene)
+    this.emitSnapshot(true, scene.name)
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
@@ -663,24 +735,31 @@ export class SkyDriftEngine {
     else if (this.phase === "paused") { this.phase = "playing"; this.lastNow = performance.now(); this.emitSnapshot(true) }
   }
 
-  public startRun(): void {
+  public startRun(stageOverride?: number): void {
     this.clearDynamicEntities()
     const spec = CRAFT_SPECS[this.craftId]
+    const startStage = stageOverride ?? this.selectedStartStage
+    this.stage = Math.max(1, startStage)
+    this.selectedStartStage = this.stage
+
     this.px = 0; this.py = 5.4; this.vx = 0; this.vy = 0; this.bank = 0; this.pitch = 0
     this.speed = 34; this.distance = 0; this.score = 0; this.combo = 0; this.bestCombo = 0
-    this.rings = 0; this.kills = 0; this.bosses = 0; this.stage = 1
+    this.rings = 0; this.kills = 0; this.bosses = 0
     this.maxShield = spec.maxShield; this.shield = spec.maxShield
-    this.weapon = spec.startWeapon; this.weaponLevel = 1
+    this.weapon = spec.startWeapon
+    this.weaponLevel = Math.min(3, Math.max(1, Math.ceil(this.stage / 2)))
     this.overdrive = 60; this.empTimer = 0; this.rapidTimer = 0; this.invulnTimer = 0
     this.shake = 0; this.waveTimer = 0; this.fireCd = 0.2
-    this.stageWaveTime = 0; this.squadCd = 1.2; this.heavyCd = 7.6; this.bossWarningTimer = 0
+    this.stageWaveTime = 0; this.squadCd = 1.2; this.heavyCd = 7.4; this.bossWarningTimer = 0
+    this.slowMoTimer = 0; this.toastTimer = 0
     this.ringZCursor = -75
     this.phase = "playing"
 
-    const { scene, displayTitle } = resolveStageConfig(1)
+    const { cfg, scene, displayTitle } = resolveStageConfig(this.stage)
     this.sectorBannerText = displayTitle
     this.sectorBannerTimer = 2.8
     this.applySceneImmediate(scene)
+    this.rebuildAllProps(scene)
 
     this.glider.root.position.set(0, this.py, 0)
     this.glider.root.rotation.set(0, 0, 0)
@@ -692,7 +771,8 @@ export class SkyDriftEngine {
     this.reticle.group.visible = true
 
     this.spawnRingAndCrystals(-76, true)
-    this.spawnLightSquad("interceptor", 3, 0, 6.2)
+    const starterKind = cfg.lightPool[0]
+    this.spawnLightSquad(starterKind, 3, 0, 6.2)
 
     sfxLaunch()
     this.emitSnapshot(true)
@@ -704,7 +784,10 @@ export class SkyDriftEngine {
     this.px = 0; this.py = 5.4; this.bank = 0; this.pitch = 0
     this.empTimer = 0; this.rapidTimer = 0; this.sectorBannerTimer = 0; this.toastTimer = 0; this.slowMoTimer = 0
     this.reticle.group.visible = false
-    this.applySceneImmediate(SCENES.orbital)
+    this.stage = this.selectedStartStage
+    const { scene } = resolveStageConfig(this.stage)
+    this.applySceneImmediate(scene)
+    this.rebuildAllProps(scene)
     this.emitSnapshot(true)
   }
 
@@ -753,6 +836,7 @@ export class SkyDriftEngine {
 
   private spawnLightSquad(kind: EnemyKind, count: number, centerX: number, centerY: number): void {
     const arch = ENEMY_ARCHETYPES[kind]
+    const { scene } = resolveStageConfig(this.stage)
     const maxHp = arch.baseHp + (this.stage - 1) * arch.hpPerStage
     for (let i = 0; i < count; i++) {
       const offsetIdx = i - (count - 1) * 0.5
@@ -760,26 +844,16 @@ export class SkyDriftEngine {
       const ty = THREE.MathUtils.clamp(centerY + Math.abs(offsetIdx) * 1.15 - 0.6, FLIGHT_BOUNDS.minY + 1.2, FLIGHT_BOUNDS.maxY - 1.0)
       const tz = -26 - Math.abs(offsetIdx) * 4.5 - Math.random() * 4
 
-      const rig = createEnemyMeshByKind(kind, this.textures)
+      const rig = createEnemyMeshByKind(kind, this.textures, scene.enemyHullTint, scene.enemyAccentTint)
       rig.group.position.set(tx * 1.35, ty + 4.2, -88 - i * 6)
       this.scene.add(rig.group)
       this.enemies.push({
-        id: this.nextEnemyId++,
-        kind,
-        group: rig.group,
-        hullMat: rig.hullMat,
-        turret: rig.turret,
-        spinner: rig.spinner,
-        hpBarGroup: rig.hpBarGroup,
-        hpBarFill: rig.hpBarFill,
-        x: rig.group.position.x,
-        y: rig.group.position.y,
-        z: rig.group.position.z,
+        id: this.nextEnemyId++, kind, group: rig.group, hullMat: rig.hullMat,
+        turret: rig.turret, spinner: rig.spinner, hpBarGroup: rig.hpBarGroup, hpBarFill: rig.hpBarFill,
+        x: rig.group.position.x, y: rig.group.position.y, z: rig.group.position.z,
         targetX: tx, targetY: ty, targetZ: tz,
-        hp: maxHp, maxHp,
-        age: 0, stayTime: arch.stayTime + Math.random() * 2.5,
-        phase: Math.random() * Math.PI * 2,
-        fireCd: 1.4 + i * 0.3 + Math.random() * 0.5,
+        hp: maxHp, maxHp, age: 0, stayTime: arch.stayTime + Math.random() * 2.5,
+        phase: Math.random() * Math.PI * 2, fireCd: 1.4 + i * 0.3 + Math.random() * 0.5,
         flashTimer: 0, radius: arch.radius, scoreValue: arch.scoreValue,
       })
     }
@@ -787,41 +861,36 @@ export class SkyDriftEngine {
 
   private spawnHeavyEnemy(kind: EnemyKind): void {
     const arch = ENEMY_ARCHETYPES[kind]
+    const { scene } = resolveStageConfig(this.stage)
     const side = Math.random() < 0.5 ? -1 : 1
     const tx = side * (2.6 + Math.random() * 4.8)
     const ty = 4.6 + Math.random() * 3.8
-    const rig = createEnemyMeshByKind(kind, this.textures)
+    const rig = createEnemyMeshByKind(kind, this.textures, scene.enemyHullTint, scene.enemyAccentTint)
     rig.group.position.set(tx * 1.45, ty + 2, -96)
     this.scene.add(rig.group)
     const maxHp = arch.baseHp + (this.stage - 1) * arch.hpPerStage
     this.enemies.push({
-      id: this.nextEnemyId++,
-      kind,
-      group: rig.group,
-      hullMat: rig.hullMat,
-      turret: rig.turret,
-      spinner: rig.spinner,
-      hpBarGroup: rig.hpBarGroup,
-      hpBarFill: rig.hpBarFill,
+      id: this.nextEnemyId++, kind, group: rig.group, hullMat: rig.hullMat,
+      turret: rig.turret, spinner: rig.spinner, hpBarGroup: rig.hpBarGroup, hpBarFill: rig.hpBarFill,
       x: rig.group.position.x, y: rig.group.position.y, z: rig.group.position.z,
       targetX: tx, targetY: ty, targetZ: -28.5 - Math.random() * 5,
-      hp: maxHp, maxHp,
-      age: 0, stayTime: arch.stayTime,
-      phase: Math.random() * Math.PI * 2,
-      fireCd: 1.7, flashTimer: 0, radius: arch.radius, scoreValue: arch.scoreValue,
+      hp: maxHp, maxHp, age: 0, stayTime: arch.stayTime,
+      phase: Math.random() * Math.PI * 2, fireCd: 1.7,
+      flashTimer: 0, radius: arch.radius, scoreValue: arch.scoreValue,
     })
   }
 
   private spawnBoss(): void {
     const { cfg, scene } = resolveStageConfig(this.stage)
-    const rig = createBossMesh(this.textures, scene.bossHull, scene.bossAccent, scene.bossGlow)
+    const rig = createBossMeshByArchetype(scene.bossArchetype, this.textures, scene.bossHull, scene.bossAccent, scene.bossGlow)
     rig.group.position.set(0, 12, -108)
     this.scene.add(rig.group)
     const maxHp = Math.round(780 * cfg.bossHpScale)
     this.boss = {
-      rig, name: scene.bossName, x: 0, y: 12, z: -108,
+      rig, archetype: scene.bossArchetype, bulletStyle: scene.bossBulletStyle,
+      name: scene.bossName, x: 0, y: 12, z: -108,
       hp: maxHp, maxHp, phase: 1, age: 0,
-      turretCd: 2.2, spreadCd: 3.1, spiralCd: 1.2, escortCd: 9.0, spiralAngle: 0, flashTimer: 0,
+      turretCd: 2.1, spreadCd: 3.0, spiralCd: 1.2, escortCd: 9.0, spiralAngle: 0, flashTimer: 0,
     }
     this.emitSnapshot(true)
   }
@@ -849,7 +918,6 @@ export class SkyDriftEngine {
     const target = this.findBestAimTarget()
     const baseSpeed = 110
     const lvl = this.weaponLevel
-
     const spawnShot = (ox: number, oy: number, angleX: number, angleY: number, dmg: number, homing = false, pierce = 0) => {
       const isRail = this.weapon === "rail"
       const mesh = new THREE.Mesh(isRail ? this.railGeo : this.boltGeo, this.bulletMats[this.weapon])
@@ -898,13 +966,38 @@ export class SkyDriftEngine {
     sfxLaser(this.weapon)
   }
 
-  private spawnEnemyBullet(origin: THREE.Vector3, dir: THREE.Vector3, speed: number): void {
+  /** 按子弹样式生成对应几何形态的关卡特色弹幕（plasma / needle / ember / arc / solar） */
+  private spawnEnemyBullet(origin: THREE.Vector3, dir: THREE.Vector3, speed: number, style: BulletStyle, splitPending = false): void {
     const g = new THREE.Group()
     g.position.copy(origin)
-    g.add(new THREE.Mesh(this.enemyBulletCoreGeo, this.enemyBulletCoreMat))
-    g.add(new THREE.Mesh(this.enemyBulletShellGeo, this.enemyBulletShellMat))
+    const mat = this.ebMats[style]
+    if (style === "needle") {
+      g.add(new THREE.Mesh(this.ebNeedleGeo, mat))
+      g.lookAt(origin.x + dir.x * 10, origin.y + dir.y * 10, origin.z + dir.z * 10)
+    } else if (style === "arc") {
+      g.add(new THREE.Mesh(this.ebArcGeo, mat))
+      const core = new THREE.Mesh(this.ebCoreGeo, this.ebCoreMat)
+      core.scale.setScalar(0.65)
+      g.add(core)
+    } else if (style === "solar") {
+      g.add(new THREE.Mesh(this.ebCoreGeo, this.ebCoreMat))
+      g.add(new THREE.Mesh(this.ebShellGeo, mat))
+      g.add(new THREE.Mesh(this.ebSolarRingGeo, mat))
+    } else if (style === "ember") {
+      const shell = new THREE.Mesh(this.ebShellGeo, mat)
+      shell.scale.setScalar(splitPending ? 1.48 : 1.05)
+      g.add(shell)
+      const core = new THREE.Mesh(this.ebCoreGeo, this.ebCoreMat)
+      core.scale.setScalar(splitPending ? 1.3 : 0.9)
+      g.add(core)
+    } else {
+      g.add(new THREE.Mesh(this.ebCoreGeo, this.ebCoreMat))
+      g.add(new THREE.Mesh(this.ebShellGeo, mat))
+    }
     this.scene.add(g)
-    this.enemyBullets.push({ group: g, pos: origin.clone(), vel: dir.clone().normalize().multiplyScalar(speed), life: 4.6, grazed: false })
+    this.enemyBullets.push({
+      group: g, style, pos: origin.clone(), vel: dir.clone().normalize().multiplyScalar(speed), life: 4.8, grazed: false, splitPending,
+    })
   }
 
   private findBestAimTarget(): { x: number; y: number; z: number } | null {
@@ -929,16 +1022,17 @@ export class SkyDriftEngine {
   private killEnemy(idx: number): void {
     const e = this.enemies[idx]
     const arch = ENEMY_ARCHETYPES[e.kind]
-    const heavy = e.kind === "gunship" || e.kind === "weaver"
+    const heavy = e.kind === "gunship" || e.kind === "weaver" || e.kind === "bomber"
     this.kills += 1
     this.combo += 1
     this.bestCombo = Math.max(this.bestCombo, this.combo)
     this.score += e.scoreValue * Math.min(8, Math.max(1, Math.floor(1 + this.combo * 0.25)))
     const spec = CRAFT_SPECS[this.craftId]
     this.overdrive = Math.min(100, this.overdrive + arch.overdriveGain * spec.boostRate)
-    this.shake = Math.max(this.shake, heavy ? 0.55 : 0.22)
-    this.spawnBurst(new THREE.Vector3(e.x, e.y, e.z), heavy ? "#fb923c" : e.kind === "viper" ? "#e879f9" : "#fb7185", heavy ? 26 : 16, heavy ? 17 : 13)
-    if (heavy) this.spawnBlastRing(new THREE.Vector3(e.x, e.y, e.z), "#fb923c", 7.5, 0.45)
+    this.shake = Math.max(this.shake, heavy ? 0.58 : 0.22)
+    const burstColor = e.kind === "bomber" ? "#f97316" : e.kind === "lancer" || e.kind === "weaver" ? "#2dd4bf" : e.kind === "viper" ? "#e879f9" : "#fb7185"
+    this.spawnBurst(new THREE.Vector3(e.x, e.y, e.z), burstColor, heavy ? 26 : 16, heavy ? 17 : 13)
+    if (heavy) this.spawnBlastRing(new THREE.Vector3(e.x, e.y, e.z), burstColor, 7.8, 0.45)
     sfxEnemyExplode(heavy)
     if (Math.random() < arch.dropChance) this.spawnPickup(e.x, e.y, e.z)
     this.scene.remove(e.group)
@@ -1026,13 +1120,7 @@ export class SkyDriftEngine {
   }
 
   private spawnBlastRing(pos: THREE.Vector3, colorHex: string, maxScale: number, maxLife = 0.5): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false })
     const mesh = new THREE.Mesh(this.blastRingGeo, mat)
     mesh.position.copy(pos)
     mesh.scale.setScalar(0.6)
@@ -1057,10 +1145,15 @@ export class SkyDriftEngine {
   private applySceneImmediate(sc: SceneConfig): void {
     this.cZenith.set(sc.zenith); this.cHorizon.set(sc.horizon); this.cSun.set(sc.sunColor)
     this.cFog.set(sc.fogColor); this.cCloudTop.set(sc.cloudTop); this.cCloudBot.set(sc.cloudBot)
-    this.cCloudRim.set(sc.cloudRim); this.cGrid.set(sc.gridColor)
+    this.cCloudRim.set(sc.cloudRim); this.cAccent.set(sc.accentGlow)
     this.cAmbient.set(sc.ambientColor); this.cKey.set(sc.keyLightColor); this.cRim.set(sc.rimLightColor)
     this.cPlanet.set(sc.planetColor); this.cPlanetRing.set(sc.planetRingColor); this.cPlanetGlow.set(sc.planetGlowColor)
-    this.pushSceneUniforms(sc)
+    this.cMote.set(sc.ambientMoteColor)
+    this.vPlanetPos.set(sc.planetPos[0], sc.planetPos[1], sc.planetPos[2])
+    this.orbitalPlanet.group.position.copy(this.vPlanetPos)
+    this.orbitalPlanet.ring.rotation.x = Math.PI * sc.planetRingTilt
+    this.cloudOcean.uniforms.uTerrainMode.value = sc.terrainMode
+    this.pushSceneUniforms(sc, 1.0)
   }
 
   private applySceneSmooth(sc: SceneConfig, dt: number): void {
@@ -1072,43 +1165,49 @@ export class SkyDriftEngine {
     this.cCloudTop.lerp(new THREE.Color(sc.cloudTop), k)
     this.cCloudBot.lerp(new THREE.Color(sc.cloudBot), k)
     this.cCloudRim.lerp(new THREE.Color(sc.cloudRim), k)
-    this.cGrid.lerp(new THREE.Color(sc.gridColor), k)
+    this.cAccent.lerp(new THREE.Color(sc.accentGlow), k)
     this.cAmbient.lerp(new THREE.Color(sc.ambientColor), k)
     this.cKey.lerp(new THREE.Color(sc.keyLightColor), k)
     this.cRim.lerp(new THREE.Color(sc.rimLightColor), k)
     this.cPlanet.lerp(new THREE.Color(sc.planetColor), k)
     this.cPlanetRing.lerp(new THREE.Color(sc.planetRingColor), k)
     this.cPlanetGlow.lerp(new THREE.Color(sc.planetGlowColor), k)
-    this.pushSceneUniforms(sc)
+    this.cMote.lerp(new THREE.Color(sc.ambientMoteColor), k)
+    this.vPlanetPos.set(sc.planetPos[0], sc.planetPos[1], sc.planetPos[2])
+    this.orbitalPlanet.group.position.lerp(this.vPlanetPos, k * 0.6)
+    this.orbitalPlanet.ring.rotation.x = THREE.MathUtils.lerp(this.orbitalPlanet.ring.rotation.x, Math.PI * sc.planetRingTilt, k)
+    this.cloudOcean.uniforms.uTerrainMode.value = sc.terrainMode
+    this.pushSceneUniforms(sc, 0.05)
   }
 
-  private pushSceneUniforms(sc: SceneConfig): void {
+  private pushSceneUniforms(sc: SceneConfig, lerpRate: number): void {
     this.skyDome.uniforms.uZenith.value.copy(this.cZenith)
     this.skyDome.uniforms.uHorizon.value.copy(this.cHorizon)
     this.skyDome.uniforms.uSunColor.value.copy(this.cSun)
-    this.skyDome.uniforms.uStarAlpha.value = THREE.MathUtils.lerp(this.skyDome.uniforms.uStarAlpha.value, sc.starAlpha, 0.04)
+    this.skyDome.uniforms.uStarAlpha.value = THREE.MathUtils.lerp(this.skyDome.uniforms.uStarAlpha.value, sc.starAlpha, lerpRate)
 
     this.cloudOcean.uniforms.uCloudTop.value.copy(this.cCloudTop)
     this.cloudOcean.uniforms.uCloudBot.value.copy(this.cCloudBot)
     this.cloudOcean.uniforms.uCloudRim.value.copy(this.cCloudRim)
-    this.cloudOcean.uniforms.uGridColor.value.copy(this.cGrid)
-    this.cloudOcean.uniforms.uGridAlpha.value = THREE.MathUtils.lerp(this.cloudOcean.uniforms.uGridAlpha.value, sc.gridAlpha, 0.05)
+    this.cloudOcean.uniforms.uAccentGlow.value.copy(this.cAccent)
     this.cloudOcean.uniforms.uFogColor.value.copy(this.cFog)
 
-    this.orbitalPlanet.planetMat.color.copy(this.cPlanet)
+    this.orbitalPlanet.planetUniforms.uColor.value.copy(this.cPlanet)
+    this.orbitalPlanet.planetUniforms.uSunColor.value.copy(this.cSun)
     this.orbitalPlanet.ringMat.color.copy(this.cPlanetRing)
     this.orbitalPlanet.atmoUniforms.uGlow.value.copy(this.cPlanetGlow)
+    this.moteMat.color.copy(this.cMote)
 
     this.fog.color.copy(this.cFog)
-    this.fog.density = THREE.MathUtils.lerp(this.fog.density, sc.fogDensity, 0.04)
+    this.fog.density = THREE.MathUtils.lerp(this.fog.density, sc.fogDensity, lerpRate)
     this.hemiLight.color.copy(this.cAmbient)
-    this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, sc.ambientIntensity, 0.05)
+    this.hemiLight.intensity = THREE.MathUtils.lerp(this.hemiLight.intensity, sc.ambientIntensity, lerpRate)
     this.keyLight.color.copy(this.cKey)
-    this.keyLight.intensity = THREE.MathUtils.lerp(this.keyLight.intensity, sc.keyLightIntensity, 0.05)
+    this.keyLight.intensity = THREE.MathUtils.lerp(this.keyLight.intensity, sc.keyLightIntensity, lerpRate)
     this.rimLight.color.copy(this.cRim)
-    this.rimLight.intensity = THREE.MathUtils.lerp(this.rimLight.intensity, sc.rimLightIntensity, 0.05)
+    this.rimLight.intensity = THREE.MathUtils.lerp(this.rimLight.intensity, sc.rimLightIntensity, lerpRate)
     if (this.bloomPass) {
-      this.bloomPass.strength = THREE.MathUtils.lerp(this.bloomPass.strength, sc.bloomStrength, 0.05)
+      this.bloomPass.strength = THREE.MathUtils.lerp(this.bloomPass.strength, sc.bloomStrength, lerpRate)
     }
   }
 
@@ -1175,12 +1274,12 @@ export class SkyDriftEngine {
     this.orbitalPlanet.planet.rotation.y += dt * 0.02
 
     if (this.phase === "menu" || this.phase === "gameover") {
+      const { scene: previewScene } = resolveStageConfig(this.selectedStartStage)
       this.speedOffset += dt * 16
       this.cloudOcean.uniforms.uSpeedOffset.value = this.speedOffset
       const hoverY = 5.4 + Math.sin(this.time * 1.15) * 0.28
       this.glider.root.position.set(Math.sin(this.time * 0.55) * 0.3, hoverY, 0)
       this.glider.root.rotation.set(Math.sin(this.time * 0.85) * 0.03, Math.sin(this.time * 0.34) * 0.42, Math.cos(this.time * 0.55) * 0.1)
-      // 稳定机库 3/4 俯视环绕视角，确保任何时刻飞艇完整居中不穿标题也不钻机腹！
       const camAngle = Math.sin(this.time * 0.24) * 0.46
       const camY = hoverY + 2.15 + Math.cos(this.time * 0.32) * 0.28
       this.camera.position.lerp(new THREE.Vector3(Math.sin(camAngle) * 9.2, camY, Math.cos(camAngle) * 9.2), 0.06)
@@ -1189,8 +1288,9 @@ export class SkyDriftEngine {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 48, 0.06)
       this.camera.updateProjectionMatrix()
       this.stepGliderDetails(dt, 18, 0.08)
-      this.stepProps(dt, 12, SCENES.orbital)
+      this.stepProps(dt, 12, previewScene)
       this.stepWind(dt, 20)
+      this.stepMotes(dt, 10)
       this.stepParticles(dt)
       return
     }
@@ -1275,10 +1375,8 @@ export class SkyDriftEngine {
     const shY = this.shake > 0.02 ? (Math.random() - 0.5) * this.shake : 0
     this.camera.position.lerp(new THREE.Vector3(this.px * 0.48 + shX, this.py + 2.85 + shY, 10.6), dt * 7.0)
     this.camera.lookAt(this.px * 0.25, this.py + 0.4, -24)
-    // 追尾镜头随侧滚轻盈倾角，强化高速机动空战沉浸感！
     this.camera.rotation.z += this.bank * 0.14
 
-    // 声明式多关卡波次导演器
     if (!this.boss) {
       if (this.bossWarningTimer > 0) {
         this.bossWarningTimer -= dt
@@ -1298,7 +1396,7 @@ export class SkyDriftEngine {
             this.squadCd = stageCfg.squadInterval
           }
           this.heavyCd -= dt
-          if (this.heavyCd <= 0 && this.enemies.filter((e) => e.kind === "gunship" || e.kind === "weaver").length < 2) {
+          if (this.heavyCd <= 0 && this.enemies.filter((e) => e.kind === "gunship" || e.kind === "weaver" || e.kind === "bomber").length < 2) {
             const kind = stageCfg.heavyPool[Math.floor(Math.random() * stageCfg.heavyPool.length)]
             this.spawnHeavyEnemy(kind)
             this.heavyCd = stageCfg.heavyInterval
@@ -1321,6 +1419,7 @@ export class SkyDriftEngine {
     if (this.stepWorldObjects(dt, moveZ, sceneCfg.name)) return
     this.stepProps(dt, this.speed * 0.55, sceneCfg)
     this.stepWind(dt, this.speed)
+    this.stepMotes(dt, this.speed * 0.45)
     this.stepParticles(dt)
 
     if (this.time - this.lastSnapAt > 0.08) this.emitSnapshot(false, sceneCfg.name)
@@ -1418,30 +1517,35 @@ export class SkyDriftEngine {
         e.x += (e.targetX >= 0 ? 1 : -1) * dt * 8
       }
       e.group.position.set(e.x, e.y, e.z)
-      e.group.rotation.z = Math.sin(e.age * arch.swayFreq + e.phase) * (e.kind === "viper" ? 0.42 : 0.2)
+      e.group.rotation.z = Math.sin(e.age * arch.swayFreq + e.phase) * (e.kind === "viper" || e.kind === "lancer" ? 0.42 : 0.2)
       if (e.turret) e.turret.rotation.y = Math.atan2(this.px - e.x, 0 - e.z) * 0.5
-      if (e.spinner) e.spinner.rotation.z += dt * 1.9
-      if (e.hpBarFill) {
-        e.hpBarFill.scale.x = Math.max(0.01, e.hp / e.maxHp)
-      }
+      if (e.spinner) e.spinner.rotation.z += dt * 2.1
+      if (e.hpBarFill) e.hpBarFill.scale.x = Math.max(0.01, e.hp / e.maxHp)
 
       e.fireCd -= dt
       if (e.fireCd <= 0 && e.z > -48 && e.z < -12 && e.age < e.stayTime) {
         const origin = new THREE.Vector3(e.x, e.y, e.z + 1.4)
         const toPlayer = new THREE.Vector3(this.px - e.x, this.py - e.y, 0 - e.z).normalize()
-        const spd = arch.bulletSpeed + this.stage * 1.6
+        const spd = arch.bulletSpeed + this.stage * 1.4
         if (e.kind === "gunship") {
-          for (const ang of [-0.16, 0, 0.16]) this.spawnEnemyBullet(origin, toPlayer.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang), spd)
+          for (const ang of [-0.16, 0, 0.16]) this.spawnEnemyBullet(origin, toPlayer.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang), spd, arch.bulletStyle)
         } else if (e.kind === "weaver") {
-          // 棱镜炮台：旋转 4 向星芒弹幕！
           for (let k = 0; k < 4; k++) {
             const ang = e.age * 1.1 + (k / 4) * Math.PI * 2
-            this.spawnEnemyBullet(origin, new THREE.Vector3(Math.cos(ang) * 0.3, Math.sin(ang) * 0.22, 1).normalize(), spd)
+            this.spawnEnemyBullet(origin, new THREE.Vector3(Math.cos(ang) * 0.3, Math.sin(ang) * 0.22, 1).normalize(), spd, arch.bulletStyle)
+          }
+        } else if (e.kind === "bomber") {
+          // 轰炸机发射一枚会在中途分裂的熔核母弹！
+          this.spawnEnemyBullet(origin, toPlayer, spd, "ember", true)
+        } else if (e.kind === "lancer") {
+          // 猎机发射双发高速电弧光矛
+          for (const ox of [-1.1, 1.1]) {
+            this.spawnEnemyBullet(origin.clone().add(new THREE.Vector3(ox, 0, 0)), toPlayer, spd, "arc")
           }
         } else {
-          this.spawnEnemyBullet(origin, toPlayer, spd)
+          this.spawnEnemyBullet(origin, toPlayer, spd, arch.bulletStyle)
         }
-        e.fireCd = Math.max(1.35, arch.fireInterval - this.stage * 0.12)
+        e.fireCd = Math.max(1.3, arch.fireInterval - this.stage * 0.1)
       }
 
       if (Math.abs(e.z) < 2.2 && Math.hypot(e.x - this.px, e.y - this.py) < e.radius + 1.1) {
@@ -1465,10 +1569,12 @@ export class SkyDriftEngine {
     b.rig.group.rotation.z = Math.cos(b.age * ws) * 0.08
     b.rig.coreRing1.rotation.z += dt * (b.phase === 2 ? 3.2 : 1.6)
     b.rig.coreRing2.rotation.y -= dt * (b.phase === 2 ? 2.8 : 1.4)
+    if (b.rig.haloRing) b.rig.haloRing.rotation.z += dt * (b.phase === 2 ? 0.85 : 0.35)
     b.rig.turretL.lookAt(this.px, this.py, 0)
     b.rig.turretR.lookAt(this.px, this.py, 0)
     const cs = 6.2 + Math.sin(this.time * 6) * 0.8 + (b.phase === 2 ? 1.4 : 0)
     b.rig.coreHalo.scale.set(cs, cs, 1)
+
     if (b.flashTimer > 0) {
       b.flashTimer -= dt
       for (const m of b.rig.hitFlashMats) { m.emissive.set("#fff7ed"); m.emissiveIntensity = 1.1 }
@@ -1489,38 +1595,75 @@ export class SkyDriftEngine {
     }
 
     if (b.z > -42) {
+      const bs = b.bulletStyle
+      const p2 = b.phase === 2
+
+      // 1. 双侧副炮（按 BOSS 型号定制弹道与弹种）
       b.turretCd -= dt
       if (b.turretCd <= 0) {
-        for (const side of [-5.6, 5.6]) {
-          const orig = new THREE.Vector3(b.x + side, b.y - 0.15, b.z + 3.2)
-          this.spawnEnemyBullet(orig, new THREE.Vector3(this.px - orig.x, this.py - orig.y, 0 - orig.z).normalize(), 27 + this.stage * 1.8)
+        for (const side of [-5.8, 5.8]) {
+          const orig = new THREE.Vector3(b.x + side, b.y - 0.15, b.z + 3.4)
+          const base = new THREE.Vector3(this.px - orig.x, this.py - orig.y, 0 - orig.z).normalize()
+          if (b.archetype === "carrier") {
+            // 双体空母：高速双联霓虹针弹连射
+            this.spawnEnemyBullet(orig, base, 33 + this.stage * 1.4, "needle")
+            this.spawnEnemyBullet(orig.clone().add(new THREE.Vector3(0, 0.45, 0)), base, 30 + this.stage * 1.4, "needle")
+          } else if (b.archetype === "fortress") {
+            // 熔穹要塞：双发分裂熔核母弹
+            this.spawnEnemyBullet(orig, base, 22 + this.stage * 1.2, "ember", true)
+          } else {
+            this.spawnEnemyBullet(orig, base, 27 + this.stage * 1.5, bs)
+          }
         }
-        b.turretCd = b.phase === 2 ? 1.05 : 1.55
+        b.turretCd = p2 ? 1.05 : 1.55
       }
+
+      // 2. 中央扇形/环形招牌弹幕
       b.spreadCd -= dt
       if (b.spreadCd <= 0) {
-        const orig = new THREE.Vector3(b.x, b.y - 0.1, b.z + 4.4)
+        const orig = new THREE.Vector3(b.x, b.y - 0.1, b.z + 4.6)
         const base = new THREE.Vector3(this.px - orig.x, this.py - orig.y, 0 - orig.z).normalize()
-        const cnt = b.phase === 2 ? 7 : 5
-        for (let i = 0; i < cnt; i++) {
-          this.spawnEnemyBullet(orig, base.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ((i / (cnt - 1)) * 2 - 1) * 0.42), 24 + this.stage * 1.5)
+        if (b.archetype === "sovereign") {
+          // 恒星主宰：日冕环形耀斑新星！
+          const cnt = p2 ? 10 : 7
+          for (let i = 0; i < cnt; i++) {
+            const ang = (i / cnt) * Math.PI * 2 + b.age * 0.4
+            this.spawnEnemyBullet(orig, new THREE.Vector3(Math.cos(ang) * 0.36, Math.sin(ang) * 0.25, 1).normalize(), 24 + this.stage * 1.3, "solar")
+          }
+        } else if (b.archetype === "leviathan") {
+          // 沧澜母舰：交替闪电光矛墙
+          const cnt = p2 ? 8 : 6
+          for (let i = 0; i < cnt; i++) {
+            const f = (i / (cnt - 1)) * 2 - 1
+            this.spawnEnemyBullet(orig, base.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), f * 0.48), 26 + this.stage * 1.4, "arc")
+          }
+        } else {
+          const cnt = p2 ? 7 : 5
+          for (let i = 0; i < cnt; i++) {
+            this.spawnEnemyBullet(orig, base.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ((i / (cnt - 1)) * 2 - 1) * 0.42), 24 + this.stage * 1.4, bs)
+          }
         }
-        b.spreadCd = b.phase === 2 ? 2.15 : 2.85
+        b.spreadCd = p2 ? 2.1 : 2.8
       }
-      if (b.phase === 2) {
+
+      // 3. 二阶段狂暴螺旋弹幕 + 战区专属护卫机
+      if (p2) {
         b.spiralCd -= dt
         if (b.spiralCd <= 0) {
-          const orig = new THREE.Vector3(b.x, b.y - 0.1, b.z + 4.6)
-          for (let k = 0; k < 2; k++) {
-            const ang = b.spiralAngle + k * Math.PI
-            this.spawnEnemyBullet(orig, new THREE.Vector3(Math.cos(ang) * 0.34, Math.sin(ang) * 0.24, 1).normalize(), 25 + this.stage * 1.6)
+          const orig = new THREE.Vector3(b.x, b.y - 0.1, b.z + 4.8)
+          const arms = b.archetype === "leviathan" || b.archetype === "sovereign" ? 3 : 2
+          for (let k = 0; k < arms; k++) {
+            const ang = b.spiralAngle + (k / arms) * Math.PI * 2
+            this.spawnEnemyBullet(orig, new THREE.Vector3(Math.cos(ang) * 0.34, Math.sin(ang) * 0.24, 1).normalize(), 25 + this.stage * 1.4, bs)
           }
           b.spiralAngle += 0.52; b.spiralCd = 0.32
         }
         b.escortCd -= dt
         if (b.escortCd <= 0 && this.enemies.length < 3) {
-          this.spawnLightSquad(this.stage > 1 ? "viper" : "interceptor", 2, (Math.random() - 0.5) * 8, 5.2)
-          b.escortCd = 11.5
+          const { cfg } = resolveStageConfig(this.stage)
+          const ek = cfg.lightPool[Math.floor(Math.random() * cfg.lightPool.length)]
+          this.spawnLightSquad(ek, 2, (Math.random() - 0.5) * 8, 5.2)
+          b.escortCd = 11.2
         }
       }
     }
@@ -1531,8 +1674,23 @@ export class SkyDriftEngine {
     for (let i = this.enemyBullets.length - 1; i >= 0; i--) {
       const eb = this.enemyBullets[i]
       eb.life -= dt; eb.pos.addScaledVector(eb.vel, dt); eb.group.position.copy(eb.pos)
-      const pulse = 1.0 + Math.sin(this.time * 18 + i) * 0.11
-      eb.group.scale.setScalar(pulse)
+      if (eb.style === "arc" || eb.style === "solar") eb.group.rotation.z += dt * 4.5
+      if (eb.style !== "needle") eb.group.scale.setScalar(1.0 + Math.sin(this.time * 18 + i) * 0.1)
+
+      // 熔核母弹中程分裂成 3 枚小爆裂弹！
+      if (eb.splitPending && eb.pos.z > -15) {
+        eb.splitPending = false
+        const base = eb.vel.clone().normalize()
+        const spd = eb.vel.length() * 1.12
+        for (const ang of [-0.24, 0, 0.24]) {
+          this.spawnEnemyBullet(eb.pos, base.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang), spd, "ember", false)
+        }
+        this.spawnBurst(eb.pos, "#f97316", 8, 10)
+        this.scene.remove(eb.group)
+        this.enemyBullets.splice(i, 1)
+        continue
+      }
+
       if (Math.abs(eb.pos.z) < 1.65) {
         const d = Math.hypot(eb.pos.x - this.px, eb.pos.y - this.py)
         if (d < 1.18) { this.scene.remove(eb.group); this.enemyBullets.splice(i, 1); if (this.hitPlayer(sceneName)) return true; continue }
@@ -1562,9 +1720,7 @@ export class SkyDriftEngine {
           if (this.shield < this.maxShield) { this.shield += 1; this.showToast("护盾已修复 +1") }
           else { this.score += 400; this.showToast("护盾满格 · +400 分") }
         } else if (pk.kind === "weapon" && pk.weaponId) {
-          this.weapon = pk.weaponId
-          this.weaponLevel = Math.min(4, Math.max(this.weaponLevel, 2))
-          this.score += 200
+          this.weapon = pk.weaponId; this.weaponLevel = Math.min(4, Math.max(this.weaponLevel, 2)); this.score += 200
           this.showToast(`切换武器：${WEAPON_SPECS[pk.weaponId].name}`)
         }
         this.spawnBurst(new THREE.Vector3(this.px, this.py, 0), "#fde047", 12, 10); sfxPowerup()
@@ -1624,12 +1780,11 @@ export class SkyDriftEngine {
         const side = Math.random() < 0.5 ? -1 : 1
         pr.baseY = -4.0 + Math.random() * 13.0
         const x = side * (22 + Math.random() * 34)
-        // 切换关卡场景时自动刷新对应场景的建筑巨构类型与配色！
         if (pr.sceneId !== sceneCfg.id) {
           this.scene.remove(pr.rig.group)
           disposeObjectTree(pr.rig.group)
           const kind = pickSceneProp(sceneCfg)
-          pr.rig = createScenePropMesh(kind, this.textures, pr.scale, pr.seed, sceneCfg.cloudRim)
+          pr.rig = createScenePropMesh(kind, this.textures, pr.scale, pr.seed, sceneCfg.accentGlow)
           pr.sceneId = sceneCfg.id
           this.scene.add(pr.rig.group)
         }
@@ -1657,6 +1812,21 @@ export class SkyDriftEngine {
         const wx = (Math.random() - 0.5) * 46, wy = 0.6 + Math.random() * 17.5, wz = -130 - Math.random() * 30
         arr[vi] = wx; arr[vi + 1] = wy; arr[vi + 2] = wz
         arr[vi + 3] = wx; arr[vi + 4] = wy; arr[vi + 5] = wz + this.windLengths[i] * sb
+      }
+    }
+    attr.needsUpdate = true
+  }
+
+  private stepMotes(dt: number, spd: number): void {
+    const attr = this.motes.geometry.getAttribute("position") as THREE.BufferAttribute
+    const arr = attr.array as Float32Array
+    for (let i = 0; i < this.moteVel.length; i++) {
+      arr[i * 3 + 1] += Math.sin(this.time * 1.2 + i) * dt * 0.45
+      arr[i * 3 + 2] += spd * this.moteVel[i] * dt
+      if (arr[i * 3 + 2] > 18) {
+        arr[i * 3] = (Math.random() - 0.5) * 58
+        arr[i * 3 + 1] = -2 + Math.random() * 22
+        arr[i * 3 + 2] = -110 - Math.random() * 20
       }
     }
     attr.needsUpdate = true
@@ -1737,9 +1907,12 @@ export class SkyDriftEngine {
     disposeObjectTree(this.empDome)
     this.boltGeo.dispose(); this.railGeo.dispose()
     Object.values(this.bulletMats).forEach((m) => m.dispose())
-    this.enemyBulletCoreGeo.dispose(); this.enemyBulletCoreMat.dispose()
-    this.enemyBulletShellGeo.dispose(); this.enemyBulletShellMat.dispose()
+    this.ebCoreGeo.dispose(); this.ebCoreMat.dispose()
+    this.ebShellGeo.dispose(); this.ebNeedleGeo.dispose()
+    this.ebArcGeo.dispose(); this.ebSolarRingGeo.dispose()
+    Object.values(this.ebMats).forEach((m) => m.dispose())
     this.windLines.geometry.dispose(); (this.windLines.material as THREE.Material).dispose()
+    this.motes.geometry.dispose(); this.moteMat.dispose()
     this.trailL.dispose(); this.trailR.dispose()
     this.envRT.dispose(); this.pmrem.dispose()
     this.textures.dispose(); this.burstGeo.dispose(); this.blastRingGeo.dispose()

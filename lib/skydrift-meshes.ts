@@ -3,7 +3,7 @@
 
 import * as THREE from "three"
 import type { CraftSpec } from "./skydrift-types"
-import type { EnemyKind, PropKind } from "./skydrift-scenes"
+import type { BossArchetype, EnemyKind, PropKind } from "./skydrift-scenes"
 import { createSkyTextures, type SkyTextures } from "./skydrift-textures"
 
 export { createSkyTextures, type SkyTextures }
@@ -118,21 +118,56 @@ export function createSkyDome() {
   return { mesh, uniforms }
 }
 
-/** 创建悬浮于深空地平线的巨型星际环行星（随场景平滑变色，极大提升科幻大片规模感！） */
+/** 创建悬浮于深空地平线的巨型星际环行星（带日夜晨昏线明暗过渡 + 柔和大气光晕） */
 export function createOrbitalPlanet(tex: SkyTextures) {
   const group = new THREE.Group()
 
-  const planetMat = new THREE.MeshStandardMaterial({
-    map: tex.planetAlbedo,
-    color: new THREE.Color("#1d4e78"),
-    roughness: 0.92,
-    metalness: 0.05,
+  const planetUniforms = {
+    uMap: { value: tex.planetAlbedo },
+    uColor: { value: new THREE.Color("#1d527d") },
+    uSunColor: { value: new THREE.Color("#93e2ff") },
+    uSunDir: { value: new THREE.Vector3(0.7, 0.45, -0.3).normalize() },
+  }
+  const planetMat = new THREE.ShaderMaterial({
+    uniforms: planetUniforms,
     fog: false,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec3 uColor;
+      uniform vec3 uSunColor;
+      uniform vec3 uSunDir;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        float bands = texture2D(uMap, vUv).r;
+        float ndl = dot(normalize(vNormal), normalize(uSunDir));
+        float lit = smoothstep(-0.28, 0.65, ndl);
+        float rim = pow(clamp(1.0 - max(dot(normalize(vNormal), normalize(vView)), 0.0), 0.0, 1.0), 3.0);
+        vec3 base = uColor * (0.48 + bands * 0.92);
+        vec3 night = uColor * 0.08;
+        vec3 col = mix(night, base, lit);
+        col += uSunColor * rim * (0.14 + lit * 0.42);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
   })
-  const planet = new THREE.Mesh(new THREE.SphereGeometry(24, 36, 28), planetMat)
+  const planet = new THREE.Mesh(new THREE.SphereGeometry(24, 42, 32), planetMat)
   group.add(planet)
 
-  // 行星大气 Fresnel 边缘光壳
+  // 柔和大气散射外晕（避免生硬细亮边圈）
   const atmoUniforms = {
     uGlow: { value: new THREE.Color("#38bdf8") },
   }
@@ -157,26 +192,26 @@ export function createOrbitalPlanet(tex: SkyTextures) {
       varying vec3 vNormal;
       varying vec3 vView;
       void main() {
-        float rim = pow(clamp(1.0 - max(dot(vNormal, -vView), 0.0), 0.0, 1.0), 2.8);
-        gl_FragColor = vec4(uGlow, rim * 0.58);
+        float glow = pow(clamp(max(dot(normalize(vNormal), normalize(-vView)), 0.0) * 1.25, 0.0, 1.0), 2.6);
+        gl_FragColor = vec4(uGlow, glow * 0.56);
       }
     `,
   })
-  group.add(new THREE.Mesh(new THREE.SphereGeometry(26.8, 32, 24), atmoMat))
+  group.add(new THREE.Mesh(new THREE.SphereGeometry(28.5, 32, 24), atmoMat))
 
   // 倾斜星环（带同心环纹透明贴图）
-  const ringGeo = new THREE.RingGeometry(31, 52, 72)
+  const ringGeo = new THREE.RingGeometry(31, 53, 84)
   const uv = ringGeo.attributes.uv as THREE.BufferAttribute
   const pos = ringGeo.attributes.position as THREE.BufferAttribute
   for (let i = 0; i < pos.count; i++) {
     const r = Math.hypot(pos.getX(i), pos.getY(i))
-    uv.setXY(i, (r - 31) / 21, 0.5)
+    uv.setXY(i, (r - 31) / 22, 0.5)
   }
   const ringMat = new THREE.MeshBasicMaterial({
     map: tex.planetRing,
     color: new THREE.Color("#7dd3fc"),
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.48,
     side: THREE.DoubleSide,
     depthWrite: false,
     fog: false,
@@ -186,20 +221,28 @@ export function createOrbitalPlanet(tex: SkyTextures) {
   ring.rotation.y = 0.28
   group.add(ring)
 
-  group.position.set(-54, 34, -195)
-  return { group, planet, planetMat, ringMat, atmoUniforms }
+  group.position.set(-56, 35, -198)
+  return { group, planet, planetUniforms, ring, ringMat, atmoUniforms }
 }
 
-/** 深邃等离子云海 + 流动全息经纬能量网 */
+/**
+ * 深邃五境有机地形与翻涌云海（彻底移除网格线！）
+ * uTerrainMode:
+ *   0 = 星轨夜航：立体背光风暴云海 + 云隙微光城簇
+ *   1 = 量子霓城：薄雾云层下隐现的有机霓虹都会光带/散景
+ *   2 = 苍穹裂隙：黑曜火山山脊 + 脉动熔岩裂缝河谷
+ *   3 = 渊海磁暴：翻涌暗海浪涌 + 镜面冷光 + 隐约电离雷闪
+ *   4 = 恒星日冕：黑曜星尘暗海 + 流动熔金日冕等离子波纹
+ */
 export function createCloudOcean() {
   const uniforms = {
     uTime: { value: 0 },
-    uCloudTop: { value: new THREE.Color("#112f4f") },
-    uCloudBot: { value: new THREE.Color("#040a17") },
+    uTerrainMode: { value: 0 },
+    uCloudTop: { value: new THREE.Color("#163b5e") },
+    uCloudBot: { value: new THREE.Color("#040a16") },
     uCloudRim: { value: new THREE.Color("#38bdf8") },
-    uGridColor: { value: new THREE.Color("#22d3ee") },
-    uGridAlpha: { value: 0.22 },
-    uFogColor: { value: new THREE.Color("#08172b") },
+    uAccentGlow: { value: new THREE.Color("#38bdf8") },
+    uFogColor: { value: new THREE.Color("#08182d") },
     uSpeedOffset: { value: 0 },
   }
 
@@ -207,64 +250,142 @@ export function createCloudOcean() {
     uniforms,
     vertexShader: /* glsl */ `
       uniform float uSpeedOffset;
+      uniform float uTerrainMode;
       varying vec2 vWorldXZ;
       varying float vHeight;
       varying float vDist;
+      varying vec3 vNormalEst;
 
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p);
         vec2 f = fract(p);
         f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
       }
       float fbm(vec2 p) {
         float v = 0.0; float a = 0.5;
         for (int i = 0; i < 4; i++) { v += a * noise(p); p *= 2.04; a *= 0.5; }
         return v;
       }
+      float sampleTerrain(vec2 xz) {
+        vec2 np = vec2(xz.x * 0.026, xz.y * 0.022);
+        float base = fbm(np) + fbm(np * 1.95 + 4.3) * 0.42;
+        if (uTerrainMode > 1.5 && uTerrainMode < 2.5) {
+          // 熔岩裂谷：更锐利的峡谷山脊
+          float ridge = 1.0 - abs(fbm(np * 1.35 + 2.1) * 2.0 - 1.0);
+          return mix(base, ridge * ridge * 1.55, 0.55);
+        }
+        return base;
+      }
 
       void main() {
         vec3 pos = position;
-        vWorldXZ = vec2(pos.x, pos.z - uSpeedOffset);
-        vec2 np = vec2(pos.x * 0.028, pos.z * 0.024 - uSpeedOffset * 0.024);
-        float h = fbm(np) + fbm(np * 1.9 + 4.3) * 0.38;
-        pos.y += (h - 0.55) * 9.8;
-        vHeight = clamp(h * 0.86, 0.0, 1.0);
+        vec2 wxz = vec2(pos.x, pos.z - uSpeedOffset);
+        vWorldXZ = wxz;
+        float eps = 2.6;
+        float h = sampleTerrain(wxz);
+        float hx = sampleTerrain(wxz + vec2(eps, 0.0));
+        float hz = sampleTerrain(wxz + vec2(0.0, eps));
+        float amp = uTerrainMode > 2.5 && uTerrainMode < 3.5 ? 7.4 : 10.6;
+        pos.y += (h - 0.55) * amp;
+        vHeight = clamp(h * 0.84, 0.0, 1.0);
+        vNormalEst = normalize(vec3((h - hx) * amp / eps, 1.0, (h - hz) * amp / eps));
         vec4 mv = modelViewMatrix * vec4(pos, 1.0);
         vDist = -mv.z;
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uTerrainMode;
       uniform vec3 uCloudTop;
       uniform vec3 uCloudBot;
       uniform vec3 uCloudRim;
-      uniform vec3 uGridColor;
-      uniform float uGridAlpha;
+      uniform vec3 uAccentGlow;
       uniform vec3 uFogColor;
       varying vec2 vWorldXZ;
       varying float vHeight;
       varying float vDist;
+      varying vec3 vNormalEst;
+
+      float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+      float noise2(vec2 p) {
+        vec2 i = floor(p); vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+          mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
 
       void main() {
-        vec3 base = mix(uCloudBot, uCloudTop, smoothstep(0.18, 0.88, vHeight));
-        float rim = smoothstep(0.58, 0.96, vHeight);
-        vec3 col = mix(base, uCloudRim, rim * 0.36);
+        vec3 sunDir = normalize(vec3(0.45, 0.42, -0.78));
+        vec3 n = normalize(vNormalEst);
+        float diff = clamp(dot(n, sunDir) * 0.5 + 0.5, 0.0, 1.0);
+        float detail = noise2(vWorldXZ * 0.11);
+        vec3 base = mix(uCloudBot, uCloudTop, smoothstep(0.16, 0.86, vHeight) * (0.68 + diff * 0.42));
+        float ridge = smoothstep(0.56, 0.96, vHeight) * (0.45 + diff * 0.55);
+        vec3 col = mix(base, uCloudRim, ridge * 0.42);
 
-        vec2 gv = abs(fract(vWorldXZ * 0.068 - 0.5) - 0.5) / 0.026;
-        float line = 1.0 - min(min(gv.x, gv.y), 1.0);
-        float gridFade = smoothstep(190.0, 38.0, vDist);
-        col += uGridColor * line * uGridAlpha * gridFade;
+        float nearFade = smoothstep(195.0, 34.0, vDist);
 
-        float fogFactor = smoothstep(68.0, 225.0, vDist);
+        if (uTerrainMode < 0.5) {
+          // 0. 星轨夜航：立体薄雾 + 云隙圆形柔光轨道灯火群落（绝无硬网格或方块）
+          float cluster = smoothstep(0.62, 0.92, noise2(vWorldXZ * 0.045));
+          vec2 cell = floor(vWorldXZ * 0.42);
+          vec2 localUv = fract(vWorldXZ * 0.42) - 0.5;
+          float dotRand = hash2(cell);
+          float dotMask = smoothstep(0.32, 0.06, length(localUv)) * step(0.84, dotRand) * smoothstep(0.48, 0.14, vHeight);
+          vec3 lightCol = mix(vec3(1.0, 0.84, 0.58), uAccentGlow, hash2(cell + 9.2));
+          col += lightCol * cluster * dotMask * 0.58 * nearFade;
+          // 柔和飘移云缕高光
+          col += uCloudRim * smoothstep(0.68, 0.98, detail * vHeight) * 0.18;
+        } else if (uTerrainMode < 1.5) {
+          // 1. 量子霓城：云谷之下若隐若现的霓虹都会光簇与软光带
+          float district = smoothstep(0.46, 0.86, noise2(vWorldXZ * 0.055 + 3.1));
+          float bokeh = smoothstep(0.68, 0.98, noise2(vWorldXZ * 0.28 + vec2(0.0, 1.7)));
+          float valley = smoothstep(0.66, 0.24, vHeight);
+          float vein = smoothstep(0.86, 0.98, abs(sin(vWorldXZ.x * 0.09 + noise2(vWorldXZ * 0.03) * 3.8)));
+          vec3 neon = mix(uCloudRim, uAccentGlow, smoothstep(0.2, 0.8, detail));
+          col += neon * (district * bokeh * 0.55 + vein * district * 0.24) * valley * nearFade;
+        } else if (uTerrainMode < 2.5) {
+          // 2. 苍穹裂隙：峡谷底部有机熔岩裂缝脉动辉光
+          float lavaMask = smoothstep(0.44, 0.14, vHeight);
+          float flow = noise2(vWorldXZ * 0.14 + vec2(uTime * 0.08, -uTime * 0.06));
+          float vein = smoothstep(0.42, 0.78, sin(vWorldXZ.x * 0.12 + flow * 4.2) * 0.5 + 0.5);
+          vec3 molten = mix(vec3(0.85, 0.18, 0.04), vec3(1.0, 0.74, 0.24), smoothstep(0.32, 0.9, flow + vein * 0.4));
+          col += molten * lavaMask * (0.55 + 0.45 * sin(uTime * 2.1 + flow * 6.0)) * nearFade;
+        } else if (uTerrainMode < 3.5) {
+          // 3. 渊海磁暴：波光冷冽洋面 + 隐约涌动的深海生物/电离雷闪
+          float wave = smoothstep(0.58, 0.95, sin(vWorldXZ.x * 0.18 + vWorldXZ.y * 0.14 + uTime * 1.4 + detail * 2.5) * 0.5 + 0.5);
+          float spec = pow(clamp(diff, 0.0, 1.0), 4.0) * wave;
+          col += uCloudRim * spec * 0.38 * nearFade;
+          float stormCell = smoothstep(0.66, 0.92, noise2(vWorldXZ * 0.04 + uTime * 0.05));
+          float flashPhase = noise2(vWorldXZ * 0.06 + 4.7) * 9.0;
+          float flash = pow(max(0.0, sin(uTime * 3.1 + flashPhase)), 18.0);
+          col += uAccentGlow * stormCell * flash * 0.55 * nearFade;
+        } else {
+          // 4. 恒星日冕：暗金黑曜尘海 + 奔涌的黄金日冕等离子弧带
+          float band = smoothstep(0.62, 0.98, sin(vWorldXZ.x * 0.06 + detail * 5.2 - uTime * 0.45) * 0.5 + 0.5);
+          vec3 corona = mix(vec3(0.75, 0.28, 0.04), uAccentGlow, band * 0.85);
+          col += corona * band * (0.28 + smoothstep(0.45, 0.9, vHeight) * 0.42) * nearFade;
+          col += vec3(1.0, 0.85, 0.38) * smoothstep(0.78, 0.99, detail * vHeight) * 0.22;
+        }
+
+        float fogFactor = smoothstep(66.0, 222.0, vDist);
         col = mix(col, uFogColor, fogFactor);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   })
 
-  const geo = new THREE.PlaneGeometry(380, 380, 96, 96)
+  const geo = new THREE.PlaneGeometry(390, 390, 104, 104)
   geo.rotateX(-Math.PI / 2)
   const mesh = new THREE.Mesh(geo, mat)
   mesh.position.set(0, -11.5, -108)
@@ -975,6 +1096,19 @@ export function createFloatingIslandMesh(tex: SkyTextures, scale = 1, seed = 1, 
     group.add(sat); satellites.push(sat)
   }
 
+  // 柔和暗调云雾衬裙（让浮空要塞自然熔融进高空大气层）
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + rng() * 0.5
+    const cr = 3.0 + rng() * 1.5
+    const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: tex.cloudPuff, color: "#0e2238", transparent: true, opacity: 0.36 + rng() * 0.14, depthWrite: false,
+    }))
+    const sz = 5.4 + rng() * 2.6
+    puff.scale.set(sz * 1.45, sz * 0.65, 1)
+    puff.position.set(Math.cos(a) * cr, -2.5 + rng() * 1.2, Math.sin(a) * cr)
+    group.add(puff)
+  }
+
   group.scale.setScalar(scale)
   return { group, beaconCrystal, satellites }
 }
@@ -1066,14 +1200,110 @@ export function createMonolithSpireMesh(tex: SkyTextures, scale = 1, seed = 1, a
   return { group, beaconCrystal: beacon, satellites }
 }
 
-/** 统一场景建筑工厂（按 PropKind 路由，便于后续继续扩展） */
+/** 4. 磁暴冰晶尖簇（渊海磁暴 / 恒星日冕浮空棱晶塔 + 环绕符文碎晶） */
+export function createCrystalSpireMesh(tex: SkyTextures, scale = 1, seed = 1, accentHex = "#2dd4bf"): ScenePropRig {
+  const rng = seededRand(seed * 4177 + 29)
+  const group = new THREE.Group()
+
+  const baseMat = new THREE.MeshStandardMaterial({
+    map: tex.rockAlbedo, normalMap: tex.rockNormal, normalScale: new THREE.Vector2(1.0, 1.0),
+    roughness: 0.85, metalness: 0.25,
+  })
+  const crystalMat = new THREE.MeshPhysicalMaterial({
+    color: accentHex, emissive: accentHex, emissiveIntensity: 0.95,
+    metalness: 0.25, roughness: 0.08, clearcoat: 1.0, transparent: true, opacity: 0.82,
+  })
+  const coreMat = new THREE.MeshBasicMaterial({ color: "#f0fdfa" })
+
+  // 倒锥基座
+  const baseGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0, -5.2), new THREE.Vector2(1.4, -2.2), new THREE.Vector2(2.6, 0.2), new THREE.Vector2(2.0, 0.9), new THREE.Vector2(0, 1.0),
+  ], 10)
+  group.add(new THREE.Mesh(baseGeo, baseMat))
+
+  // 中央主巨晶 + 5 根斜生副晶簇
+  const spirePts = [
+    new THREE.Vector2(0, 8.2), new THREE.Vector2(0.75, 5.2), new THREE.Vector2(1.18, 1.4), new THREE.Vector2(0.85, -0.4), new THREE.Vector2(0, -0.8),
+  ]
+  const mainCrystal = new THREE.Mesh(new THREE.LatheGeometry(spirePts, 6), crystalMat)
+  mainCrystal.position.y = 0.6; group.add(mainCrystal)
+  const inner = new THREE.Mesh(new THREE.LatheGeometry(spirePts, 6), coreMat)
+  inner.scale.set(0.45, 0.85, 0.45); inner.position.y = 0.8; group.add(inner)
+
+  const subGeo = new THREE.LatheGeometry(spirePts, 6)
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + seed * 0.4
+    const s = new THREE.Mesh(subGeo, crystalMat)
+    const sh = 0.42 + rng() * 0.34
+    s.scale.set(sh * 0.72, sh, sh * 0.72)
+    s.position.set(Math.cos(a) * 1.45, 0.3, Math.sin(a) * 1.45)
+    s.rotation.z = -Math.cos(a) * (0.34 + rng() * 0.18)
+    s.rotation.x = Math.sin(a) * (0.34 + rng() * 0.18)
+    group.add(s)
+  }
+
+  const beaconCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 0), coreMat)
+  beaconCrystal.position.y = 9.6; beaconCrystal.scale.set(0.75, 1.45, 0.75); group.add(beaconCrystal)
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false,
+  }))
+  halo.position.y = 6.2; halo.scale.set(6.8, 8.8, 1); group.add(halo)
+
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(3.3, 0.08, 8, 32), new THREE.MeshBasicMaterial({ color: accentHex }))
+  ring.rotation.x = Math.PI / 2.2; ring.position.y = 2.6; group.add(ring)
+
+  group.scale.setScalar(scale)
+  return { group, beaconCrystal, satellites: [ring] }
+}
+
+/** 5. 日冕戴森聚能环（裂隙/日冕专属：四翼弧形集热翼 + 旋转黄金外环 + 微型恒星核心） */
+export function createSolarRingMesh(tex: SkyTextures, scale = 1, seed = 1, accentHex = "#fbbf24"): ScenePropRig {
+  const group = new THREE.Group()
+  const frameMat = new THREE.MeshPhysicalMaterial({
+    color: "#211c17", normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.85, 0.85),
+    emissive: new THREE.Color(accentHex), emissiveMap: tex.panelEmissive, emissiveIntensity: 0.8,
+    metalness: 0.9, roughness: 0.25, clearcoat: 0.82,
+  })
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: accentHex, emissive: accentHex, emissiveIntensity: 1.5, metalness: 0.75, roughness: 0.2,
+  })
+
+  const haloRing = new THREE.Mesh(new THREE.TorusGeometry(4.4, 0.28, 12, 48), frameMat)
+  haloRing.rotation.y = seed * 0.5 + 0.35; group.add(haloRing)
+  const innerGold = new THREE.Mesh(new THREE.TorusGeometry(3.85, 0.09, 10, 48), goldMat)
+  haloRing.add(innerGold)
+
+  // 四枚弧形辐射聚能帆翼
+  const wingGeo = new THREE.BoxGeometry(0.45, 3.6, 1.35)
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4
+    const holder = new THREE.Group(); holder.rotation.z = a
+    const wing = new THREE.Mesh(wingGeo, frameMat); wing.position.y = 6.2; holder.add(wing)
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.28, 1.45), goldMat); tip.position.y = 7.95; holder.add(tip)
+    haloRing.add(holder)
+  }
+
+  const sunCore = new THREE.Mesh(new THREE.SphereGeometry(1.55, 22, 16), new THREE.MeshBasicMaterial({ color: "#fef9c3" }))
+  group.add(sunCore)
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false,
+  }))
+  halo.scale.set(9.2, 9.2, 1); group.add(halo)
+
+  group.scale.setScalar(scale)
+  return { group, beaconCrystal: sunCore, satellites: [haloRing] }
+}
+
+/** 统一场景建筑工厂（按 PropKind 路由） */
 export function createScenePropMesh(kind: PropKind, tex: SkyTextures, scale: number, seed: number, accentHex: string): ScenePropRig {
   if (kind === "relay") return createOrbitalRelayMesh(tex, scale, seed, accentHex)
   if (kind === "monolith") return createMonolithSpireMesh(tex, scale, seed, accentHex)
+  if (kind === "crystalSpire") return createCrystalSpireMesh(tex, scale, seed, accentHex)
+  if (kind === "solarRing") return createSolarRingMesh(tex, scale, seed, accentHex)
   return createFloatingIslandMesh(tex, scale, seed, accentHex)
 }
 
-// ==================== 4 类敌机模型 + 3D 血条 + 巨型战舰 BOSS ====================
+// ==================== 6 类敌机模型（支持场景阵营涂装） + 3D 血条 + 5 种独立 BOSS 造型 ====================
 
 export interface EnemyMeshRig {
   group: THREE.Group
@@ -1084,41 +1314,30 @@ export interface EnemyMeshRig {
   hpBarGroup?: THREE.Group
 }
 
-/** 创建悬浮 3D 精简敌机血条（重装炮艇/棱镜炮台专用） */
 function attachEnemyHpBar(group: THREE.Group, yOffset: number, width: number): { hpBarGroup: THREE.Group; hpBarFill: THREE.Mesh } {
   const hpBarGroup = new THREE.Group()
   hpBarGroup.position.set(0, yOffset, 0)
-  const bg = new THREE.Mesh(
+  hpBarGroup.add(new THREE.Mesh(
     new THREE.PlaneGeometry(width + 0.16, 0.34),
     new THREE.MeshBasicMaterial({ color: "#020617", transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
-  )
-  hpBarGroup.add(bg)
+  ))
   const fillGeo = new THREE.PlaneGeometry(width, 0.2)
   fillGeo.translate(width * 0.5, 0, 0)
-  const hpBarFill = new THREE.Mesh(
-    fillGeo,
-    new THREE.MeshBasicMaterial({ color: "#fb7185", side: THREE.DoubleSide }),
-  )
+  const hpBarFill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({ color: "#fb7185", side: THREE.DoubleSide }))
   hpBarFill.position.set(-width * 0.5, 0, 0.02)
   hpBarGroup.add(hpBarFill)
   group.add(hpBarGroup)
   return { hpBarGroup, hpBarFill }
 }
 
-export function createEnemyInterceptorMesh(tex: SkyTextures): EnemyMeshRig {
+export function createEnemyInterceptorMesh(tex: SkyTextures, hullHex = "#222d3f", accentHex = "#e11d48"): EnemyMeshRig {
   const group = new THREE.Group()
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: "#222d3f",
-    normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    emissive: new THREE.Color("#000000"),
-    emissiveIntensity: 0,
-    metalness: 0.82,
-    roughness: 0.26,
-    clearcoat: 0.78,
+    color: hullHex, normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.7, 0.7),
+    emissive: new THREE.Color("#000000"), emissiveIntensity: 0, metalness: 0.82, roughness: 0.26, clearcoat: 0.78,
   })
-  const accentMat = new THREE.MeshPhysicalMaterial({ color: "#e11d48", metalness: 0.62, roughness: 0.22, clearcoat: 0.85 })
-  const glowMat = new THREE.MeshBasicMaterial({ color: "#fb7185" })
+  const accentMat = new THREE.MeshPhysicalMaterial({ color: accentHex, metalness: 0.62, roughness: 0.22, clearcoat: 0.85 })
+  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex })
 
   const fuseGeo = new THREE.LatheGeometry([
     new THREE.Vector2(0, 1.9), new THREE.Vector2(0.24, 1.2), new THREE.Vector2(0.46, 0.2),
@@ -1144,25 +1363,18 @@ export function createEnemyInterceptorMesh(tex: SkyTextures): EnemyMeshRig {
     const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.82, 8), accentMat)
     fin.position.set(side * 0.48, 0.36, -0.78); fin.rotation.z = -side * 0.45; fin.rotation.x = -0.35; group.add(fin)
   }
-  const coreSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: "#fb7185", transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false }))
-  coreSprite.scale.set(2.5, 2.5, 1); coreSprite.position.set(0, 0.05, 0.4); group.add(coreSprite)
+  const coreSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.58, blending: THREE.AdditiveBlending, depthWrite: false }))
+  coreSprite.scale.set(2.4, 2.4, 1); coreSprite.position.set(0, 0.05, 0.4); group.add(coreSprite)
   return { group, hullMat }
 }
 
-/** 新增敌机：疾风毒蛇机（双尖锋新月翼 + 高速蛇形突击 + 品红霓虹刃边） */
-export function createEnemyViperMesh(tex: SkyTextures): EnemyMeshRig {
+export function createEnemyViperMesh(tex: SkyTextures, hullHex = "#1e1633", accentHex = "#e879f9"): EnemyMeshRig {
   const group = new THREE.Group()
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: "#1e1633",
-    normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    emissive: new THREE.Color("#000000"),
-    emissiveIntensity: 0,
-    metalness: 0.85,
-    roughness: 0.22,
-    clearcoat: 0.85,
+    color: hullHex, normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.7, 0.7),
+    emissive: new THREE.Color("#000000"), emissiveIntensity: 0, metalness: 0.85, roughness: 0.22, clearcoat: 0.85,
   })
-  const neonMat = new THREE.MeshBasicMaterial({ color: "#e879f9" })
+  const neonMat = new THREE.MeshBasicMaterial({ color: accentHex })
   const body = new THREE.Mesh(new THREE.LatheGeometry([
     new THREE.Vector2(0, 2.1), new THREE.Vector2(0.28, 1.0), new THREE.Vector2(0.55, 0), new THREE.Vector2(0.32, -1.2), new THREE.Vector2(0, -1.5),
   ], 18), hullMat)
@@ -1180,26 +1392,57 @@ export function createEnemyViperMesh(tex: SkyTextures): EnemyMeshRig {
   }
   const core = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), neonMat)
   core.position.set(0, 0.16, 0.85); core.scale.set(0.8, 0.6, 1.4); group.add(core)
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: "#e879f9", transparent: true, opacity: 0.68, blending: THREE.AdditiveBlending, depthWrite: false }))
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.64, blending: THREE.AdditiveBlending, depthWrite: false }))
   halo.scale.set(2.8, 2.8, 1); halo.position.set(0, 0.1, 0.6); group.add(halo)
   return { group, hullMat }
 }
 
-export function createEnemyGunshipMesh(tex: SkyTextures): EnemyMeshRig {
+/** 新增敌机：磁暴相位猎机（细长针锋隐身机体 + 前掠双电磁弧刃） */
+export function createEnemyLancerMesh(tex: SkyTextures, hullHex = "#122a30", accentHex = "#2dd4bf"): EnemyMeshRig {
   const group = new THREE.Group()
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: "#273449",
-    normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.9, 0.9),
-    emissive: new THREE.Color("#000000"),
-    emissiveIntensity: 0,
-    metalness: 0.84,
-    roughness: 0.28,
-    clearcoat: 0.68,
+    color: hullHex, normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.7, 0.7),
+    emissive: new THREE.Color("#000000"), emissiveIntensity: 0, metalness: 0.88, roughness: 0.2, clearcoat: 0.88,
+  })
+  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex })
+
+  const lance = new THREE.Mesh(new THREE.LatheGeometry([
+    new THREE.Vector2(0, 2.75), new THREE.Vector2(0.14, 1.8), new THREE.Vector2(0.38, 0.4),
+    new THREE.Vector2(0.42, -0.8), new THREE.Vector2(0.2, -1.6), new THREE.Vector2(0, -1.75),
+  ], 16), hullMat)
+  lance.rotation.x = Math.PI / 2; lance.scale.set(1.0, 0.56, 1); group.add(lance)
+
+  // 前掠双电磁刃翼 + 能量弧环
+  for (const side of [-1, 1]) {
+    const prong = new THREE.Mesh(new THREE.ConeGeometry(0.14, 3.2, 8), hullMat)
+    prong.rotation.x = Math.PI / 2
+    prong.position.set(side * 1.15, 0, 0.65)
+    group.add(prong)
+    const rail = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 2.2, 6, 8), glowMat)
+    rail.rotation.x = Math.PI / 2
+    rail.position.set(side * 1.15, 0, 1.05)
+    group.add(rail)
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.08, 0.42), hullMat)
+    strut.position.set(side * 0.62, 0, -0.25)
+    group.add(strut)
+  }
+  const arcRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.045, 8, 22), glowMat)
+  arcRing.position.set(0, 0, 1.1)
+  group.add(arcRing)
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false }))
+  halo.scale.set(3.2, 3.2, 1); halo.position.set(0, 0, 1.2); group.add(halo)
+  return { group, hullMat, spinner: arcRing }
+}
+
+export function createEnemyGunshipMesh(tex: SkyTextures, hullHex = "#273449", accentHex = "#f97316"): EnemyMeshRig {
+  const group = new THREE.Group()
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: hullHex, normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.8, 0.8),
+    emissive: new THREE.Color("#000000"), emissiveIntensity: 0, metalness: 0.84, roughness: 0.28, clearcoat: 0.68,
   })
   const hazardMat = new THREE.MeshStandardMaterial({ map: tex.hazardStripe, metalness: 0.72, roughness: 0.34 })
-  const accentMat = new THREE.MeshPhysicalMaterial({ color: "#f97316", metalness: 0.62, roughness: 0.24, clearcoat: 0.82 })
-  const coreMat = new THREE.MeshBasicMaterial({ color: "#fb923c" })
+  const accentMat = new THREE.MeshPhysicalMaterial({ color: accentHex, metalness: 0.62, roughness: 0.24, clearcoat: 0.82 })
+  const coreMat = new THREE.MeshBasicMaterial({ color: accentHex })
 
   const body = new THREE.Mesh(new THREE.SphereGeometry(1.55, 24, 16), hullMat)
   body.scale.set(1.38, 0.68, 1.32); group.add(body)
@@ -1226,26 +1469,59 @@ export function createEnemyGunshipMesh(tex: SkyTextures): EnemyMeshRig {
     tb.rotation.x = Math.PI / 2; tb.position.set(sx, 0.2, 0.65); turret.add(tb)
   }
   group.add(turret)
-  const aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: "#fb923c", transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }))
+  const aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.68, blending: THREE.AdditiveBlending, depthWrite: false }))
   aura.scale.set(4.5, 4.5, 1); aura.position.set(0, 0.1, 1.2); group.add(aura)
   const { hpBarGroup, hpBarFill } = attachEnemyHpBar(group, 2.35, 3.4)
   return { group, hullMat, turret, hpBarGroup, hpBarFill }
 }
 
-/** 新增敌机：轨道棱镜炮台（3 片旋转护盾花瓣 + 蓄能青橙核心，发射 4 向星环弹！） */
-export function createEnemyWeaverMesh(tex: SkyTextures): EnemyMeshRig {
+/** 新增敌机：熔核重型轰炸机（宽翼重甲双体三角轰炸机 + 腹挂熔核弹仓 + 分裂爆裂弹） */
+export function createEnemyBomberMesh(tex: SkyTextures, hullHex = "#2c1e1b", accentHex = "#f97316"): EnemyMeshRig {
   const group = new THREE.Group()
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: "#1a293a",
-    normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    emissive: new THREE.Color("#000000"),
-    emissiveIntensity: 0,
-    metalness: 0.88,
-    roughness: 0.24,
-    clearcoat: 0.85,
+    color: hullHex, normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.85, 0.85),
+    emissive: new THREE.Color("#000000"), emissiveIntensity: 0, metalness: 0.86, roughness: 0.3, clearcoat: 0.65,
   })
-  const glowMat = new THREE.MeshBasicMaterial({ color: "#2dd4bf" })
+  const hazardMat = new THREE.MeshStandardMaterial({ map: tex.hazardStripe, metalness: 0.72, roughness: 0.35 })
+  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex })
+
+  const wingShape = new THREE.Shape()
+  wingShape.moveTo(0, 2.2); wingShape.lineTo(3.6, 0.4); wingShape.lineTo(3.8, -1.2)
+  wingShape.lineTo(1.8, -1.8); wingShape.lineTo(-1.8, -1.8); wingShape.lineTo(-3.8, -1.2)
+  wingShape.lineTo(-3.6, 0.4); wingShape.closePath()
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.56, bevelEnabled: true, bevelThickness: 0.16, bevelSize: 0.16, bevelSegments: 2 })
+  wingGeo.rotateX(Math.PI / 2)
+  const hull = new THREE.Mesh(wingGeo, hullMat); hull.position.y = 0.25; group.add(hull)
+
+  const band = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.24, 0.72), hazardMat)
+  band.position.set(0, 0.44, 0.2); group.add(band)
+
+  // 中央熔核投弹舱
+  const bay = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.18, 10, 24), hazardMat)
+  bay.position.set(0, -0.35, 1.0); bay.rotation.x = Math.PI / 2; group.add(bay)
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.76, 1), glowMat)
+  orb.position.set(0, -0.32, 1.0); group.add(orb)
+
+  for (const side of [-1, 1]) {
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 1.8), hullMat)
+    fin.position.set(side * 2.8, 0.65, -0.7); fin.rotation.z = -side * 0.28; group.add(fin)
+    const vent = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), glowMat)
+    vent.position.set(side * 2.0, -0.1, 1.35); group.add(vent)
+  }
+
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false }))
+  halo.scale.set(5.6, 5.6, 1); halo.position.set(0, -0.2, 1.1); group.add(halo)
+  const { hpBarGroup, hpBarFill } = attachEnemyHpBar(group, 2.3, 3.8)
+  return { group, hullMat, hpBarGroup, hpBarFill }
+}
+
+export function createEnemyWeaverMesh(tex: SkyTextures, hullHex = "#1a293a", accentHex = "#2dd4bf"): EnemyMeshRig {
+  const group = new THREE.Group()
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: hullHex, normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.75, 0.75),
+    emissive: new THREE.Color("#000000"), emissiveIntensity: 0, metalness: 0.88, roughness: 0.24, clearcoat: 0.85,
+  })
+  const glowMat = new THREE.MeshBasicMaterial({ color: accentHex })
   const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), new THREE.MeshBasicMaterial({ color: "#f0fdfa" }))
   group.add(core)
 
@@ -1265,18 +1541,20 @@ export function createEnemyWeaverMesh(tex: SkyTextures): EnemyMeshRig {
   group.add(spinner)
   const ring = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.07, 10, 32), glowMat)
   ring.rotation.x = Math.PI / 2; group.add(ring)
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: "#2dd4bf", transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }))
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: accentHex, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }))
   halo.scale.set(4.8, 4.8, 1); group.add(halo)
   const { hpBarGroup, hpBarFill } = attachEnemyHpBar(group, 3.0, 3.2)
   return { group, hullMat, spinner, hpBarGroup, hpBarFill }
 }
 
-/** 统一敌机网格工厂 */
-export function createEnemyMeshByKind(kind: EnemyKind, tex: SkyTextures): EnemyMeshRig {
-  if (kind === "viper") return createEnemyViperMesh(tex)
-  if (kind === "gunship") return createEnemyGunshipMesh(tex)
-  if (kind === "weaver") return createEnemyWeaverMesh(tex)
-  return createEnemyInterceptorMesh(tex)
+/** 统一敌机网格工厂（自动应用当前战区涂装） */
+export function createEnemyMeshByKind(kind: EnemyKind, tex: SkyTextures, hullHex?: string, accentHex?: string): EnemyMeshRig {
+  if (kind === "viper") return createEnemyViperMesh(tex, hullHex, accentHex)
+  if (kind === "lancer") return createEnemyLancerMesh(tex, hullHex, accentHex)
+  if (kind === "gunship") return createEnemyGunshipMesh(tex, hullHex, accentHex)
+  if (kind === "weaver") return createEnemyWeaverMesh(tex, hullHex, accentHex)
+  if (kind === "bomber") return createEnemyBomberMesh(tex, hullHex, accentHex)
+  return createEnemyInterceptorMesh(tex, hullHex, accentHex)
 }
 
 export interface BossRig {
@@ -1288,91 +1566,162 @@ export interface BossRig {
   turretL: THREE.Group
   turretR: THREE.Group
   coreHalo: THREE.Sprite
+  haloRing?: THREE.Object3D
   hitFlashMats: THREE.MeshPhysicalMaterial[]
 }
 
-export function createBossMesh(tex: SkyTextures, hullHex: string, accentHex: string, glowHex: string): BossRig {
+function buildBossTurret(xPos: number, yPos: number, zPos: number, armorMat: THREE.Material, hullMat: THREE.Material, coreMat: THREE.Material): THREE.Group {
+  const t = new THREE.Group(); t.position.set(xPos, yPos, zPos)
+  const pod = new THREE.Mesh(new THREE.SphereGeometry(0.96, 18, 14), armorMat); pod.scale.set(1, 0.78, 1.25); t.add(pod)
+  const lens = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), coreMat); lens.position.set(0, 0.05, 1.02); t.add(lens)
+  for (const bx of [-0.34, 0.34]) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.2, 10), hullMat)
+    b.rotation.x = Math.PI / 2; b.position.set(bx, -0.18, 1.45); t.add(b)
+  }
+  return t
+}
+
+/** 5 种完全独立剪影的巨型浮空战舰 BOSS 工厂 */
+export function createBossMeshByArchetype(archetype: BossArchetype, tex: SkyTextures, hullHex: string, accentHex: string, glowHex: string): BossRig {
   const group = new THREE.Group()
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: hullHex,
-    normalMap: tex.panelNormal,
-    normalScale: new THREE.Vector2(1.05, 1.05),
-    emissive: new THREE.Color(glowHex),
-    emissiveMap: tex.panelEmissive,
-    emissiveIntensity: 0.65,
-    metalness: 0.84,
-    roughness: 0.28,
-    clearcoat: 0.78,
+    color: hullHex, normalMap: tex.panelNormal, normalScale: new THREE.Vector2(0.9, 0.9),
+    emissive: new THREE.Color(glowHex), emissiveMap: tex.panelEmissive, emissiveIntensity: 0.65,
+    metalness: 0.85, roughness: 0.28, clearcoat: 0.78,
   })
   const armorAccent = new THREE.MeshPhysicalMaterial({
-    color: accentHex,
-    metalness: 0.68,
-    roughness: 0.22,
-    clearcoat: 0.86,
-    emissive: "#000000",
-    emissiveIntensity: 0,
+    color: accentHex, metalness: 0.68, roughness: 0.22, clearcoat: 0.86, emissive: "#000000", emissiveIntensity: 0,
   })
   const hazardMat = new THREE.MeshStandardMaterial({ map: tex.hazardStripe, metalness: 0.76, roughness: 0.32 })
-  const glowMat = new THREE.MeshStandardMaterial({ color: glowHex, emissive: glowHex, emissiveIntensity: 2.8, roughness: 0.12 })
+  const glowMat = new THREE.MeshStandardMaterial({ color: glowHex, emissive: glowHex, emissiveIntensity: 2.5, roughness: 0.12 })
   const coreMat = new THREE.MeshBasicMaterial({ color: "#ffffff" })
 
-  const mainGeo = new THREE.LatheGeometry([
-    new THREE.Vector2(0, 5.8), new THREE.Vector2(1.4, 4.9), new THREE.Vector2(2.8, 2.8),
-    new THREE.Vector2(3.6, 0.2), new THREE.Vector2(3.1, -3.2), new THREE.Vector2(1.9, -5.6), new THREE.Vector2(0, -6.2),
-  ], 32)
-  mainGeo.rotateX(Math.PI / 2); mainGeo.scale(1.45, 0.52, 1)
-  group.add(new THREE.Mesh(mainGeo, hullMat))
-
-  const bridge = new THREE.Mesh(new THREE.SphereGeometry(2.35, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), armorAccent)
-  bridge.scale.set(1.3, 0.68, 1.65); bridge.position.set(0, 1.15, -0.45); group.add(bridge)
-  const visorBand = new THREE.Mesh(new THREE.TorusGeometry(2.22, 0.11, 10, 32, Math.PI * 0.85), glowMat)
-  visorBand.rotation.x = Math.PI / 2; visorBand.rotation.z = Math.PI * 0.075; visorBand.scale.set(1.22, 1.48, 1); visorBand.position.set(0, 1.65, -0.2); group.add(visorBand)
-
-  const wingShape = new THREE.Shape()
-  wingShape.moveTo(2.4, 3.1); wingShape.bezierCurveTo(5.6, 2.8, 8.8, 1.4, 11.2, -1.6)
-  wingShape.quadraticCurveTo(11.6, -2.6, 10.6, -3.2); wingShape.bezierCurveTo(8.0, -3.4, 5.2, -2.8, 2.5, -3.2); wingShape.closePath()
-  const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.62, bevelEnabled: true, bevelThickness: 0.22, bevelSize: 0.2, bevelSegments: 3, curveSegments: 20 })
-  wingGeo.rotateX(Math.PI / 2)
-
-  for (const side of [-1, 1]) {
-    const w = new THREE.Mesh(wingGeo, hullMat); w.scale.x = side; w.position.set(0, 0.28, -0.3); group.add(w)
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.24, 0.72), hazardMat)
-    strip.position.set(side * 6.4, 0.34, 0.55); strip.rotation.y = -side * 0.32; group.add(strip)
-    const conduit = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 5.2, 8, 12), glowMat)
-    conduit.rotation.z = Math.PI / 2; conduit.rotation.y = -side * 0.28; conduit.position.set(side * 6.0, 0.52, -0.45); group.add(conduit)
-    const pylon = new THREE.Mesh(new THREE.ConeGeometry(0.65, 3.6, 10), armorAccent)
-    pylon.position.set(side * 5.2, 2.05, -0.9); pylon.rotation.z = -side * 0.22; group.add(pylon)
-    const pGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: glowHex, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }))
-    pGlow.position.set(side * 5.6, 3.85, -0.9); pGlow.scale.set(2.8, 2.8, 1); group.add(pGlow)
-    for (const ex of [3.8, 8.2]) {
-      const eng = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.2, 10, 22), hazardMat)
-      eng.rotation.x = Math.PI / 2; eng.position.set(side * ex, -0.92, -0.5); group.add(eng)
-      const fl = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: glowHex, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false }))
-      fl.position.set(side * ex, -1.5, -0.5); fl.scale.set(2.8, 2.8, 1); group.add(fl)
-    }
-  }
-
-  const mkTurret = (xPos: number) => {
-    const t = new THREE.Group(); t.position.set(xPos, -0.15, 2.1)
-    const pod = new THREE.Mesh(new THREE.SphereGeometry(0.96, 18, 14), armorAccent); pod.scale.set(1, 0.78, 1.25); t.add(pod)
-    const lens = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), coreMat); lens.position.set(0, 0.05, 1.02); t.add(lens)
-    for (const bx of [-0.34, 0.34]) {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.2, 10), hullMat)
-      b.rotation.x = Math.PI / 2; b.position.set(bx, -0.18, 1.45); t.add(b)
-    }
-    group.add(t); return t
-  }
-  const turretL = mkTurret(-5.6), turretR = mkTurret(5.6)
-
+  let haloRing: THREE.Object3D | undefined
+  let turretL: THREE.Group
+  let turretR: THREE.Group
   const cp = new THREE.Vector3(0, -0.1, 4.35)
-  const coreSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(1.38, 2), coreMat); coreSphere.position.copy(cp); group.add(coreSphere)
-  const coreRing1 = new THREE.Group(); coreRing1.position.copy(cp); coreRing1.add(new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.16, 12, 40), glowMat)); group.add(coreRing1)
-  const coreRing2 = new THREE.Group(); coreRing2.position.copy(cp)
-  const r2 = new THREE.Mesh(new THREE.TorusGeometry(2.55, 0.11, 10, 44), hazardMat); r2.rotation.x = Math.PI / 2; coreRing2.add(r2); group.add(coreRing2)
-  const coreHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: glowHex, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }))
-  coreHalo.position.copy(cp); coreHalo.scale.set(7.2, 7.2, 1); group.add(coreHalo)
 
-  return { group, hullMat, coreMat, coreRing1, coreRing2, turretL, turretR, coreHalo, hitFlashMats: [hullMat, armorAccent] }
+  if (archetype === "carrier") {
+    // 2. 霓穹星母：双体空母 + 中央发光拱门桥接
+    for (const side of [-1, 1]) {
+      const hull = new THREE.Mesh(new THREE.CapsuleGeometry(1.75, 8.8, 12, 22), hullMat)
+      hull.rotation.x = Math.PI / 2; hull.scale.set(1.25, 0.58, 1.0); hull.position.set(side * 6.0, 0, -0.4); group.add(hull)
+      const deckGlow = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.2, 7.6), glowMat)
+      deckGlow.position.set(side * 6.0, 1.15, 0.2); group.add(deckGlow)
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.35, 3.2, 10), armorAccent)
+      tower.position.set(side * 6.8, 2.2, -1.6); group.add(tower)
+    }
+    // 连接双体的巨型霓虹折跃拱桥
+    const bridgeArch = new THREE.Mesh(new THREE.TorusGeometry(6.0, 0.38, 12, 40, Math.PI), glowMat)
+    bridgeArch.position.set(0, -0.2, 0.6); group.add(bridgeArch)
+    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.72, 2.4), hazardMat)
+    crossBeam.position.set(0, 0.2, -1.2); group.add(crossBeam)
+    turretL = buildBossTurret(-6.0, -0.3, 4.2, armorAccent, hullMat, coreMat)
+    turretR = buildBossTurret(6.0, -0.3, 4.2, armorAccent, hullMat, coreMat)
+    cp.set(0, 0.6, 2.6)
+  } else if (archetype === "fortress") {
+    // 3. 熔穹要塞：六边形重装甲环形堡垒 + 四角重炮堡
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 6.2, 2.8, 6), hullMat)
+    body.rotation.x = Math.PI * 0.08; group.add(body)
+    const armorRim = new THREE.Mesh(new THREE.TorusGeometry(8.2, 0.58, 12, 36), hazardMat)
+    armorRim.rotation.x = Math.PI / 2; group.add(armorRim)
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2
+      const bastion = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.55, 2.6, 8), armorAccent)
+      bastion.position.set(Math.cos(a) * 7.8, 0.85, Math.sin(a) * 7.8); group.add(bastion)
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), glowMat)
+      cap.position.set(Math.cos(a) * 7.8, 2.25, Math.sin(a) * 7.8); group.add(cap)
+    }
+    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.22, 10, 32), glowMat)
+    innerRing.position.set(0, 0.3, 4.4); group.add(innerRing); haloRing = innerRing
+    turretL = buildBossTurret(-5.9, -0.3, 5.2, armorAccent, hullMat, coreMat)
+    turretR = buildBossTurret(5.9, -0.3, 5.2, armorAccent, hullMat, coreMat)
+    cp.set(0, 0.1, 5.2)
+  } else if (archetype === "leviathan") {
+    // 4. 沧澜母舰：流线蝠鲼弯翼 + 三座特斯拉磁暴尖塔
+    const wingShape = new THREE.Shape()
+    wingShape.moveTo(0, 4.8); wingShape.bezierCurveTo(4.5, 4.0, 9.5, 1.8, 12.6, -2.8)
+    wingShape.quadraticCurveTo(9.2, -1.6, 5.5, -3.0); wingShape.lineTo(0, -5.2)
+    wingShape.lineTo(-5.5, -3.0); wingShape.quadraticCurveTo(-9.2, -1.6, -12.6, -2.8)
+    wingShape.bezierCurveTo(-9.5, 1.8, -4.5, 4.0, 0, 4.8)
+    const wGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.72, bevelEnabled: true, bevelThickness: 0.26, bevelSize: 0.24, bevelSegments: 3, curveSegments: 24 })
+    wGeo.rotateX(Math.PI / 2)
+    const body = new THREE.Mesh(wGeo, hullMat); body.position.y = 0.4; group.add(body)
+    for (const [sx, sz, sh] of [[-4.8, -1.2, 4.4], [0, -2.2, 5.6], [4.8, -1.2, 4.4]]) {
+      const coil = new THREE.Mesh(new THREE.ConeGeometry(0.68, sh, 10), armorAccent)
+      coil.position.set(sx, sh * 0.5, sz); group.add(coil)
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), glowMat)
+      orb.position.set(sx, sh + 0.5, sz); group.add(orb)
+    }
+    turretL = buildBossTurret(-6.6, -0.25, 2.2, armorAccent, hullMat, coreMat)
+    turretR = buildBossTurret(6.6, -0.25, 2.2, armorAccent, hullMat, coreMat)
+    cp.set(0, -0.05, 4.6)
+  } else if (archetype === "sovereign") {
+    // 5. 恒星主宰：黑曜指挥塔 + 巨大旋转戴森日冕光环（最终史诗首领！）
+    const spire = new THREE.Mesh(new THREE.LatheGeometry([
+      new THREE.Vector2(0, 6.2), new THREE.Vector2(1.8, 4.2), new THREE.Vector2(3.8, 1.2),
+      new THREE.Vector2(3.2, -3.5), new THREE.Vector2(1.4, -5.8), new THREE.Vector2(0, -6.4),
+    ], 24), hullMat)
+    spire.rotation.x = Math.PI / 2; spire.scale.set(1.3, 0.72, 1.0); group.add(spire)
+    const sunHalo = new THREE.Group(); sunHalo.position.set(0, 0.6, -1.4)
+    sunHalo.add(new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.42, 12, 56), armorAccent))
+    sunHalo.add(new THREE.Mesh(new THREE.TorusGeometry(8.5, 0.16, 10, 56), glowMat))
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.72, 3.2, 8), glowMat)
+      spike.position.set(Math.cos(a) * 11.1, Math.sin(a) * 11.1, 0)
+      spike.rotation.z = a - Math.PI / 2
+      sunHalo.add(spike)
+    }
+    group.add(sunHalo); haloRing = sunHalo
+    turretL = buildBossTurret(-7.2, -0.2, 2.5, armorAccent, hullMat, coreMat)
+    turretR = buildBossTurret(7.2, -0.2, 2.5, armorAccent, hullMat, coreMat)
+    cp.set(0, 0.0, 5.1)
+  } else {
+    // 1. 铁翼巡洋舰：经典宽掠翼无畏舰
+    const mainGeo = new THREE.LatheGeometry([
+      new THREE.Vector2(0, 5.8), new THREE.Vector2(1.4, 4.9), new THREE.Vector2(2.8, 2.8),
+      new THREE.Vector2(3.6, 0.2), new THREE.Vector2(3.1, -3.2), new THREE.Vector2(1.9, -5.6), new THREE.Vector2(0, -6.2),
+    ], 32)
+    mainGeo.rotateX(Math.PI / 2); mainGeo.scale(1.45, 0.52, 1); group.add(new THREE.Mesh(mainGeo, hullMat))
+    const bridge = new THREE.Mesh(new THREE.SphereGeometry(2.35, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), armorAccent)
+    bridge.scale.set(1.3, 0.68, 1.65); bridge.position.set(0, 1.15, -0.45); group.add(bridge)
+    const visorBand = new THREE.Mesh(new THREE.TorusGeometry(2.22, 0.11, 10, 32, Math.PI * 0.85), glowMat)
+    visorBand.rotation.x = Math.PI / 2; visorBand.rotation.z = Math.PI * 0.075; visorBand.scale.set(1.22, 1.48, 1); visorBand.position.set(0, 1.65, -0.2); group.add(visorBand)
+    const wingShape = new THREE.Shape()
+    wingShape.moveTo(2.4, 3.1); wingShape.bezierCurveTo(5.6, 2.8, 8.8, 1.4, 11.2, -1.6)
+    wingShape.quadraticCurveTo(11.6, -2.6, 10.6, -3.2); wingShape.bezierCurveTo(8.0, -3.4, 5.2, -2.8, 2.5, -3.2); wingShape.closePath()
+    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.62, bevelEnabled: true, bevelThickness: 0.22, bevelSize: 0.2, bevelSegments: 3, curveSegments: 20 })
+    wingGeo.rotateX(Math.PI / 2)
+    for (const side of [-1, 1]) {
+      const w = new THREE.Mesh(wingGeo, hullMat); w.scale.x = side; w.position.set(0, 0.28, -0.3); group.add(w)
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.24, 0.72), hazardMat)
+      strip.position.set(side * 6.4, 0.34, 0.55); strip.rotation.y = -side * 0.32; group.add(strip)
+      const conduit = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 5.2, 8, 12), glowMat)
+      conduit.rotation.z = Math.PI / 2; conduit.rotation.y = -side * 0.28; conduit.position.set(side * 6.0, 0.52, -0.45); group.add(conduit)
+      const pylon = new THREE.Mesh(new THREE.ConeGeometry(0.65, 3.6, 10), armorAccent)
+      pylon.position.set(side * 5.2, 2.05, -0.9); pylon.rotation.z = -side * 0.22; group.add(pylon)
+      const pGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: glowHex, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false }))
+      pGlow.position.set(side * 5.6, 3.85, -0.9); pGlow.scale.set(2.8, 2.8, 1); group.add(pGlow)
+    }
+    turretL = buildBossTurret(-5.6, -0.15, 2.1, armorAccent, hullMat, coreMat)
+    turretR = buildBossTurret(5.6, -0.15, 2.1, armorAccent, hullMat, coreMat)
+  }
+
+  group.add(turretL, turretR)
+  const coreSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(1.42, 2), coreMat); coreSphere.position.copy(cp); group.add(coreSphere)
+  const coreRing1 = new THREE.Group(); coreRing1.position.copy(cp); coreRing1.add(new THREE.Mesh(new THREE.TorusGeometry(2.08, 0.16, 12, 40), glowMat)); group.add(coreRing1)
+  const coreRing2 = new THREE.Group(); coreRing2.position.copy(cp)
+  const r2 = new THREE.Mesh(new THREE.TorusGeometry(2.58, 0.11, 10, 44), hazardMat); r2.rotation.x = Math.PI / 2; coreRing2.add(r2); group.add(coreRing2)
+  const coreHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glowSprite, color: glowHex, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }))
+  coreHalo.position.copy(cp); coreHalo.scale.set(7.4, 7.4, 1); group.add(coreHalo)
+
+  return { group, hullMat, coreMat, coreRing1, coreRing2, turretL, turretR, coreHalo, haloRing, hitFlashMats: [hullMat, armorAccent] }
+}
+
+/** 兼容旧调用 */
+export function createBossMesh(tex: SkyTextures, hullHex: string, accentHex: string, glowHex: string): BossRig {
+  return createBossMeshByArchetype("cruiser", tex, hullHex, accentHex, glowHex)
 }
 
 export function createPickupMesh(tex: SkyTextures, colorHex: string, kind: "power" | "shield" | "weapon") {
