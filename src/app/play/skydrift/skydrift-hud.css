@@ -189,9 +189,19 @@
     0 0 36px rgba(56, 189, 248, 0.22);
 }
 
+/* 切换战区时的航母甲板扫光条 */
+@keyframes sd-sector-sweep {
+  0% { transform: translateX(-100%); opacity: 0.95; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+.sd-sector-sweep {
+  animation: sd-sector-sweep 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sd-hazard-strip,
-  .sd-rank-stamp {
+  .sd-rank-stamp,
+  .sd-sector-sweep {
     animation: none;
   }
 }

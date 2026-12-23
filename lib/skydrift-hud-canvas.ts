@@ -23,18 +23,29 @@ export interface HudLockInfo {
   isBoss: boolean
 }
 
+export interface HudHitMarker {
+  world: THREE.Vector3
+  life: number
+  maxLife: number
+  isCrit: boolean
+}
+
 export interface HudRenderState {
   phase: "menu" | "playing" | "paused" | "gameover"
   camera: THREE.PerspectiveCamera
+  playerWorld: THREE.Vector3
   speedKmh: number
   altitudeM: number
   bankRad: number
   pitchRad: number
   accentHex: string
   empActive: boolean
+  empFlash: number // 0..1
+  bossWarning: boolean
   grazeFlash: number // 0..1
   hitFlash: number // 0..1
   lock: HudLockInfo | null
+  hitMarker: HudHitMarker | null
   callouts: FloatingCallout[]
 }
 
@@ -111,6 +122,10 @@ export class SkyDriftHudCanvas {
       ctx.fillStyle = g
       ctx.fillRect(0, 0, w, h)
     }
+    if (state.empFlash > 0.01) {
+      ctx.fillStyle = `rgba(186, 230, 253, ${(state.empFlash * 0.34).toFixed(3)})`
+      ctx.fillRect(0, 0, w, h)
+    }
 
     // 2. 战斗态航空姿态地平线刻度（随滚转与俯仰微动，极淡不挡弹幕）
     this.drawAttitudeLadder(ctx, w, h, state.bankRad, state.pitchRad, state.empActive)
@@ -120,11 +135,63 @@ export class SkyDriftHudCanvas {
       this.drawTelemetryTapes(ctx, w, h, state.speedKmh, state.altitudeM, state.empActive)
     }
 
-    // 4. 精确 3D 投影目标锁定框（Ace Combat 菱形卡钳 + 血量圆弧）
+    // 3.5 BOSS 警报前向来袭标定双尖括号
+    if (state.bossWarning && !state.lock?.isBoss) {
+      const pulse = 0.45 + 0.55 * Math.sin(timeSec * 14)
+      ctx.save()
+      ctx.strokeStyle = `rgba(251, 113, 133, ${(pulse * 0.72).toFixed(3)})`
+      ctx.lineWidth = 1.6
+      const cx = w * 0.5
+      const cy = h * 0.41
+      const sp = 42 + (1 - pulse) * 14
+      ctx.beginPath()
+      ctx.moveTo(cx - sp, cy - 16); ctx.lineTo(cx - sp - 12, cy); ctx.lineTo(cx - sp, cy + 16)
+      ctx.moveTo(cx + sp, cy - 16); ctx.lineTo(cx + sp + 12, cy); ctx.lineTo(cx + sp, cy + 16)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // 4. 精确 3D 投影目标锁定框 + 机头至目标虚线牵引向量
     if (state.lock) {
       const p = projectToScreen(state.lock.world, state.camera, w, h)
       if (p.visible && p.x > -40 && p.x < w + 40 && p.y > -40 && p.y < h + 40) {
+        const pp = projectToScreen(state.playerWorld, state.camera, w, h)
+        if (pp.visible) {
+          ctx.save()
+          ctx.strokeStyle = state.lock.isBoss ? "rgba(251, 191, 36, 0.22)" : "rgba(251, 113, 133, 0.16)"
+          ctx.lineWidth = 1
+          ctx.setLineDash([4, 6])
+          ctx.beginPath()
+          ctx.moveTo(pp.x, pp.y - 18)
+          ctx.lineTo(p.x, p.y)
+          ctx.stroke()
+          ctx.restore()
+        }
         this.drawLockReticle(ctx, p.x, p.y, state.lock, timeSec)
+      }
+    }
+
+    // 4.5 命中瞬态对角 × 反馈标记（白=命中，金=核心暴击）
+    if (state.hitMarker && state.hitMarker.life > 0) {
+      const hm = state.hitMarker
+      const p = projectToScreen(hm.world, state.camera, w, h)
+      if (p.visible) {
+        const a = Math.max(0, Math.min(1, hm.life / hm.maxLife))
+        const inner = hm.isCrit ? 5 : 4
+        const outer = (hm.isCrit ? 14 : 10) + (1 - a) * 5
+        ctx.save()
+        ctx.translate(p.x, p.y)
+        ctx.strokeStyle = hm.isCrit
+          ? `rgba(253, 224, 71, ${(a * 0.95).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(a * 0.85).toFixed(3)})`
+        ctx.lineWidth = hm.isCrit ? 2.1 : 1.5
+        ctx.beginPath()
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          ctx.moveTo(sx * inner, sy * inner)
+          ctx.lineTo(sx * outer, sy * outer)
+        }
+        ctx.stroke()
+        ctx.restore()
       }
     }
 

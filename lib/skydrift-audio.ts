@@ -205,6 +205,23 @@ export function sfxLockOn(): void {
   tone(1760, 2240, 0.032, 0.012, "sine", 0)
 }
 
+let lastCritAt = 0
+
+/** BOSS 核心暴击清脆金属蜂鸣 */
+export function sfxCritHit(): void {
+  const now = performance.now()
+  if (now - lastCritAt < 110) return
+  lastCritAt = now
+  tone(920, 1480, 0.055, 0.026, "triangle", 0)
+  noiseBurst(0.025, 4200, 1800, 0.016, "highpass", 0)
+}
+
+/** 机库切换战区航母中继嘀声（区分战机切换） */
+export function sfxSectorSwitch(): void {
+  tone(420, 560, 0.05, 0.026, "sine", 0)
+  noiseBurst(0.022, 2200, 900, 0.01, "bandpass", 0)
+}
+
 /** 开启星轨氮气冲刺 */
 export function sfxBoost(): void {
   sfxEmpBomb()

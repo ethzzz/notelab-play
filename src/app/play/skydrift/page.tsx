@@ -31,7 +31,7 @@ import {
   type SkyFinishSummary,
   type SkySnapshot,
 } from "@play/lib/skydrift-types"
-import { isSkyMuted, setSkyMuted, sfxUiConfirm, sfxUiSelect } from "@play/lib/skydrift-audio"
+import { isSkyMuted, setSkyMuted, sfxSectorSwitch, sfxUiConfirm, sfxUiSelect } from "@play/lib/skydrift-audio"
 import { blankSkySave, loadSkySave, saveSkySave, type SkyDriftSave } from "@play/lib/skydrift-save"
 import { SCENES, SCENE_ORDER } from "@play/lib/skydrift-scenes"
 import {
@@ -281,14 +281,14 @@ export default function SkyDriftPage() {
     }
   }
 
-  const pickCraft = (id: CraftId) => {
+  const pickCraft = useCallback((id: CraftId) => {
     if (id !== craft) sfxUiSelect()
     setCraft(id)
     engineRef.current?.setCraft(id)
-  }
+  }, [craft])
 
   const pickSector = useCallback((stageNum: number) => {
-    if (stageNum !== sector) sfxUiSelect()
+    if (stageNum !== sector) sfxSectorSwitch()
     setSector(stageNum)
     engineRef.current?.previewStage(stageNum)
   }, [sector])
@@ -349,6 +349,10 @@ export default function SkyDriftPage() {
           startGame()
         } else if (["1", "2", "3", "4", "5"].includes(k)) {
           pickSector(Number(k))
+        } else if (k === "q" || k === "e") {
+          const curIdx = CRAFT_ORDER.indexOf(craft)
+          const nextIdx = (curIdx + (k === "e" ? 1 : CRAFT_ORDER.length - 1)) % CRAFT_ORDER.length
+          pickCraft(CRAFT_ORDER[nextIdx])
         }
       } else if (snap.phase === "gameover" && k === "r") {
         e.preventDefault()
@@ -357,7 +361,7 @@ export default function SkyDriftPage() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [snap.phase, modal, startGame, pickSector])
+  }, [snap.phase, modal, craft, startGame, pickSector, pickCraft])
 
   const toggleMute = () => {
     const next = !muted
@@ -753,7 +757,13 @@ export default function SkyDriftPage() {
               )
             })()}
 
-            <div className="sd-panel sd-brackets p-3 sm:p-3.5">
+            <div className="sd-panel sd-brackets relative overflow-hidden p-3 sm:p-3.5">
+              {/* 切换战区时的航母甲板扫光动效 */}
+              <div
+                key={sector}
+                className="sd-sector-sweep pointer-events-none absolute inset-x-0 top-0 h-[2px]"
+                style={{ background: `linear-gradient(90deg, transparent, ${curScene.accentGlow}, transparent)` }}
+              />
               {/* 行 1：5 战区编号条 + 当前战区目标简报 */}
               <div className="flex flex-col gap-1.5 border-b border-sky-200/12 pb-2.5">
                 <div className="grid grid-cols-5 gap-1.5">

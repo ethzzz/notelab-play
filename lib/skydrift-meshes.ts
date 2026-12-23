@@ -95,18 +95,38 @@ export function createSkyDome() {
         float sunWide = pow(sunDot, 6.0) * 0.13;
         col += uSunColor * (sunDisc * 0.85 + sunGlow + sunWide);
 
-        // 双层星野（细密背景星 + 闪烁亮星）
-        if (uStarAlpha > 0.01 && d.y > 0.03) {
-          vec2 suv1 = floor((d.xz / (d.y + 0.25)) * 220.0);
-          float s1 = hash(suv1);
-          float twinkle = 0.55 + 0.45 * sin(uTime * 2.5 + s1 * 62.8);
-          float star1 = step(0.9956, s1) * twinkle * smoothstep(0.03, 0.32, d.y);
-          col += mix(vec3(0.72, 0.9, 1.0), vec3(1.0, 0.82, 0.96), fract(s1 * 97.3)) * star1 * uStarAlpha;
+        // 柔和斜贯银河星尘带（低对比度烘托深空层次，不抢占弹幕视线）
+        float galCoord = d.x * 0.62 - d.y * 0.72 + d.z * 0.31;
+        float galBand = exp(-galCoord * galCoord * 12.0) * smoothstep(0.0, 0.24, d.y);
+        float dust = 0.5 + 0.5 * sin(d.x * 11.0 + d.z * 7.5 + sin(d.y * 14.0) * 1.6);
+        float dust2 = 0.5 + 0.5 * cos(d.x * 23.0 - d.z * 17.0);
+        col += mix(uHorizon, uSunColor, 0.45) * galBand * (0.1 + dust * dust2 * 0.14) * uStarAlpha;
 
-          vec2 suv2 = floor((d.xz / (d.y + 0.3)) * 120.0);
-          float s2 = hash(suv2 + 17.3);
-          float star2 = step(0.9982, s2) * (0.7 + 0.3 * sin(uTime * 3.8 + s2 * 40.0)) * smoothstep(0.06, 0.4, d.y);
-          col += vec3(0.95, 0.98, 1.0) * star2 * 1.15 * uStarAlpha;
+        // 双层圆形柔光星野（亚像素抖动圆点 + 光谱冷暖色差，彻底消除方块像素星！）
+        if (uStarAlpha > 0.01 && d.y > 0.025) {
+          vec2 proj1 = (d.xz / (d.y + 0.34)) * 128.0;
+          vec2 cell1 = floor(proj1);
+          vec2 f1 = fract(proj1) - 0.5;
+          float h1 = hash(cell1);
+          vec2 off1 = vec2(fract(h1 * 17.3) - 0.5, fract(h1 * 43.1) - 0.5) * 0.58;
+          float dist1 = length(f1 - off1);
+          float dot1 = smoothstep(0.24, 0.02, dist1) * step(0.92, h1);
+          float twinkle1 = 0.62 + 0.38 * sin(uTime * 2.2 + h1 * 62.8);
+          vec3 tint1 = mix(vec3(0.72, 0.88, 1.0), vec3(1.0, 0.88, 0.74), fract(h1 * 97.3));
+          col += tint1 * dot1 * twinkle1 * smoothstep(0.025, 0.24, d.y) * uStarAlpha * 0.92;
+
+          vec2 proj2 = (d.xz / (d.y + 0.38)) * 68.0;
+          vec2 cell2 = floor(proj2);
+          vec2 f2 = fract(proj2) - 0.5;
+          float h2 = hash(cell2 + 31.7);
+          vec2 off2 = vec2(fract(h2 * 29.7) - 0.5, fract(h2 * 61.9) - 0.5) * 0.52;
+          float dist2 = length(f2 - off2);
+          float core2 = smoothstep(0.18, 0.015, dist2);
+          float halo2 = smoothstep(0.42, 0.02, dist2) * 0.28;
+          float star2 = (core2 + halo2) * step(0.972, h2);
+          float twinkle2 = 0.72 + 0.28 * sin(uTime * 3.4 + h2 * 40.0);
+          vec3 tint2 = mix(vec3(0.84, 0.95, 1.0), vec3(1.0, 0.82, 0.68), fract(h2 * 53.3));
+          col += tint2 * star2 * twinkle2 * smoothstep(0.05, 0.3, d.y) * uStarAlpha * 1.15;
         }
 
         gl_FragColor = vec4(col, 1.0);

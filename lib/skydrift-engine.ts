@@ -62,6 +62,7 @@ import {
   sfxBossExplode,
   sfxBossWarning,
   sfxCrash,
+  sfxCritHit,
   sfxCrystal,
   sfxEmpBomb,
   sfxEmpReady,
@@ -81,6 +82,7 @@ import {
 import {
   SkyDriftHudCanvas,
   type FloatingCallout,
+  type HudHitMarker,
   type HudLockInfo,
 } from "./skydrift-hud-canvas"
 
@@ -405,13 +407,17 @@ export class SkyDriftEngine {
   private critPopupCd = 0
   private grazeFlash = 0
   private hitFlash = 0
+  private empFlash = 0
   private lastLockKey = ""
   private menuParallaxX = 0
   private menuParallaxY = 0
   private hudOverlay: SkyDriftHudCanvas | null = null
   private callouts: FloatingCallout[] = []
   private activeLock: HudLockInfo | null = null
+  private hitMarker: HudHitMarker | null = null
   private vLockWorld = new THREE.Vector3()
+  private vPlayerWorld = new THREE.Vector3()
+  private vHitWorld = new THREE.Vector3()
   private ringZCursor = -85
   private lastSnapAt = 0
 
@@ -763,7 +769,16 @@ export class SkyDriftEngine {
 
   private pushCallout(world: THREE.Vector3, text: string, color: string, scale = 1, maxLife = 0.85): void {
     if (this.callouts.length >= 18) this.callouts.shift()
-    this.callouts.push({ world: world.clone(), text, color, life: maxLife, maxLife, scale })
+    const pos = world.clone()
+    // 轻微横向/纵向抖动，避免同帧连杀文字叠字
+    pos.x += (Math.random() - 0.5) * 1.4
+    pos.y += (Math.random() - 0.5) * 0.6
+    this.callouts.push({ world: pos, text, color, life: maxLife, maxLife, scale })
+  }
+
+  private triggerHitMarker(world: THREE.Vector3, isCrit: boolean): void {
+    this.vHitWorld.copy(world)
+    this.hitMarker = { world: this.vHitWorld, life: isCrit ? 0.2 : 0.13, maxLife: isCrit ? 0.2 : 0.13, isCrit }
   }
 
   /** 根据画布宽高比自适应 FOV，确保竖屏手机不会裁切机翼与两侧弹幕航道 */
@@ -813,6 +828,7 @@ export class SkyDriftEngine {
     this.overdrive = Math.max(0, this.overdrive - EMP_COST)
     this.lastEmpCharges = Math.floor(this.overdrive / EMP_COST)
     this.empTimer = 1.05
+    this.empFlash = 1.0
     this.waveTimer = 0.45
     this.invulnTimer = Math.max(this.invulnTimer, 1.8)
     this.shake = Math.max(this.shake, 1.15)
@@ -895,8 +911,8 @@ export class SkyDriftEngine {
     this.px = 0; this.py = 5.4; this.vx = 0; this.vy = 0; this.bank = 0; this.pitch = 0
     this.speed = 34; this.distance = 0; this.score = 0; this.combo = 0; this.bestCombo = 0
     this.rings = 0; this.kills = 0; this.bosses = 0; this.grazes = 0; this.crits = 0
-    this.callouts = []; this.activeLock = null; this.lastLockKey = ""
-    this.grazeFlash = 0; this.hitFlash = 0; this.hitStopTimer = 0; this.critPopupCd = 0
+    this.callouts = []; this.activeLock = null; this.hitMarker = null; this.lastLockKey = ""
+    this.grazeFlash = 0; this.hitFlash = 0; this.empFlash = 0; this.hitStopTimer = 0; this.critPopupCd = 0
     this.maxShield = spec.maxShield + bonus.extraShield; this.shield = this.maxShield
     this.weapon = spec.startWeapon
     this.weaponLevel = Math.min(3, Math.max(1, Math.ceil(this.stage / 2)))
@@ -1513,18 +1529,23 @@ export class SkyDriftEngine {
     else this.renderer.render(this.scene, this.camera)
     if (this.hudOverlay) {
       const { scene } = resolveStageConfig(this.stage)
+      this.vPlayerWorld.set(this.px, this.py, 0)
       this.hudOverlay.render({
         phase: this.phase,
         camera: this.camera,
+        playerWorld: this.vPlayerWorld,
         speedKmh: this.speed * 11.5,
         altitudeM: 1200 + this.py * 85,
         bankRad: this.bank,
         pitchRad: this.pitch,
         accentHex: scene.accentGlow,
         empActive: this.empTimer > 0,
+        empFlash: this.empFlash,
+        bossWarning: this.bossWarningTimer > 0,
         grazeFlash: this.grazeFlash,
         hitFlash: this.hitFlash,
         lock: this.activeLock,
+        hitMarker: this.hitMarker,
         callouts: this.callouts,
       }, this.time)
     }
@@ -1578,6 +1599,11 @@ export class SkyDriftEngine {
     if (this.critPopupCd > 0) this.critPopupCd = Math.max(0, this.critPopupCd - dt)
     if (this.grazeFlash > 0) this.grazeFlash = Math.max(0, this.grazeFlash - dt * 3.4)
     if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - dt * 2.6)
+    if (this.empFlash > 0) this.empFlash = Math.max(0, this.empFlash - dt * 3.6)
+    if (this.hitMarker) {
+      this.hitMarker.life -= dt
+      if (this.hitMarker.life <= 0) this.hitMarker = null
+    }
     for (let i = this.callouts.length - 1; i >= 0; i--) {
       this.callouts[i].life -= dt
       if (this.callouts[i].life <= 0) this.callouts.splice(i, 1)
@@ -1763,6 +1789,7 @@ export class SkyDriftEngine {
             if (b.hitIds.has(e.id)) continue
             b.hitIds.add(e.id)
             e.hp -= b.dmg; e.flashTimer = 0.08
+            this.triggerHitMarker(b.pos, false)
             this.spawnBurst(b.pos, "#fde047", 4, 8); sfxEnemyHit()
             if (e.hp <= 0) this.killEnemy(ei)
             if (b.pierce > 0) {
@@ -1800,14 +1827,18 @@ export class SkyDriftEngine {
           if (!b.hitIds.has(bid)) {
             b.hitIds.add(bid)
             this.damageBoss(inCore ? b.dmg * 1.25 : b.dmg * 0.85)
+            this.triggerHitMarker(b.pos, inCore)
             if (inCore) {
               this.crits += 1
+              sfxCritHit()
               if (this.critPopupCd <= 0) {
                 this.critPopupCd = 0.28
                 this.pushCallout(b.pos, "CRIT", "#fde047", 1.08, 0.55)
               }
+            } else {
+              sfxEnemyHit()
             }
-            this.spawnBurst(b.pos, inCore ? "#fffbeb" : "#fb923c", 3, 8); sfxEnemyHit()
+            this.spawnBurst(b.pos, inCore ? "#fffbeb" : "#fb923c", 3, 8)
           }
           remove = true
         }
