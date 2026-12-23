@@ -315,6 +315,8 @@ export class SkyDriftEngine {
   private particles: BurstParticle[] = []
   private blastRingGeo = new THREE.TorusGeometry(1, 0.08, 8, 36)
   private blastRings: Array<{ mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number }> = []
+  private debrisGeo = new THREE.BoxGeometry(0.72, 0.14, 0.56)
+  private debris: Array<{ mesh: THREE.Mesh; vel: THREE.Vector3; rotVel: THREE.Vector3; life: number; maxLife: number }> = []
   private nextBulletId = 1
   private nextEnemyId = 1
 
@@ -375,12 +377,14 @@ export class SkyDriftEngine {
   private toastTimer = 0
   private toastText = ""
   private slowMoTimer = 0
+  private craftSwitchTimer = 0
   private bossSparkCd = 0
   private ringZCursor = -85
   private lastSnapAt = 0
 
   private keys = new Set<string>()
   private pointerTarget: { x: number; y: number } | null = null
+  private dragOrigin: { nx: number; ny: number; px: number; py: number } | null = null
   private pointerActive = false
 
   private onSnapshot: (s: SkySnapshot) => void
@@ -665,7 +669,41 @@ export class SkyDriftEngine {
       }
     } else {
       this.pointerTarget = null
+      this.dragOrigin = null
     }
+  }
+
+  /** 相对拖拽操控（手机单指/鼠标按住任意处拖动，不遮挡战机且避免瞬移） */
+  public beginTouchDrag(nx: number, ny: number): void {
+    this.dragOrigin = { nx, ny, px: this.px, py: this.py }
+    this.pointerTarget = { x: this.px, y: this.py }
+    this.pointerActive = true
+  }
+
+  public moveTouchDrag(nx: number, ny: number): void {
+    if (!this.dragOrigin) { this.beginTouchDrag(nx, ny); return }
+    const dx = (nx - this.dragOrigin.nx) * FLIGHT_BOUNDS.halfW * 1.75
+    const dy = (ny - this.dragOrigin.ny) * (FLIGHT_BOUNDS.maxY - FLIGHT_BOUNDS.minY) * 0.92
+    this.pointerTarget = {
+      x: THREE.MathUtils.clamp(this.dragOrigin.px + dx, -FLIGHT_BOUNDS.halfW, FLIGHT_BOUNDS.halfW),
+      y: THREE.MathUtils.clamp(this.dragOrigin.py + dy, FLIGHT_BOUNDS.minY, FLIGHT_BOUNDS.maxY),
+    }
+    this.pointerActive = true
+  }
+
+  public endTouchDrag(): void {
+    this.dragOrigin = null
+    this.pointerTarget = null
+    this.pointerActive = false
+  }
+
+  /** 根据画布宽高比自适应 FOV，确保竖屏手机不会裁切机翼与两侧弹幕航道 */
+  private calcAspectFov(baseFov: number): number {
+    const aspect = this.camera.aspect || 1.6
+    if (aspect >= 1.15) return baseFov
+    const baseHFov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(baseFov * 0.5)) * 1.15)
+    const neededVFov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(baseHFov * 0.5) / Math.max(0.45, aspect)))
+    return THREE.MathUtils.clamp(neededVFov, baseFov, 84)
   }
 
   public setCraft(id: CraftId): void {
@@ -685,6 +723,11 @@ export class SkyDriftEngine {
     this.glider.wingTipR.getWorldPosition(this.tipWorldR)
     this.trailL.reset(this.tipWorldL)
     this.trailR.reset(this.tipWorldR)
+    this.craftSwitchTimer = 0.85
+    if (this.phase === "menu" || this.phase === "gameover") {
+      this.spawnBurst(new THREE.Vector3(0, this.py, 0.4), spec.glowColor, 18, 10)
+      this.spawnBlastRing(new THREE.Vector3(0, this.py, 0.2), spec.glowColor, 5.2, 0.52)
+    }
     this.emitSnapshot(true)
   }
 
@@ -801,9 +844,10 @@ export class SkyDriftEngine {
     for (const eb of this.enemyBullets) this.scene.remove(eb.group)
     for (const p of this.particles) { this.scene.remove(p.mesh); (p.mesh.material as THREE.Material).dispose() }
     for (const r of this.blastRings) { this.scene.remove(r.mesh); (r.mesh.material as THREE.Material).dispose() }
+    for (const d of this.debris) { this.scene.remove(d.mesh); (d.mesh.material as THREE.Material).dispose() }
     if (this.boss) { this.scene.remove(this.boss.rig.group); disposeObjectTree(this.boss.rig.group); this.boss = null }
     this.gates = []; this.crystals = []; this.hazards = []; this.enemies = []
-    this.pickups = []; this.playerBullets = []; this.enemyBullets = []; this.particles = []; this.blastRings = []
+    this.pickups = []; this.playerBullets = []; this.enemyBullets = []; this.particles = []; this.blastRings = []; this.debris = []
   }
 
   private spawnRingAndCrystals(z: number, isStarter = false): void {
@@ -883,15 +927,17 @@ export class SkyDriftEngine {
   private spawnBoss(): void {
     const { cfg, scene } = resolveStageConfig(this.stage)
     const rig = createBossMeshByArchetype(scene.bossArchetype, this.textures, scene.bossHull, scene.bossAccent, scene.bossGlow)
-    rig.group.position.set(0, 12, -108)
+    rig.group.position.set(0, 18, -124)
     this.scene.add(rig.group)
     const maxHp = Math.round(780 * cfg.bossHpScale)
     this.boss = {
       rig, archetype: scene.bossArchetype, bulletStyle: scene.bossBulletStyle,
-      name: scene.bossName, x: 0, y: 12, z: -108,
+      name: scene.bossName, x: 0, y: 18, z: -124,
       hp: maxHp, maxHp, phase: 1, age: 0,
       turretCd: 2.1, spreadCd: 3.0, spiralCd: 1.2, escortCd: 9.0, spiralAngle: 0, flashTimer: 0,
     }
+    this.spawnBlastRing(new THREE.Vector3(0, 14, -108), scene.bossGlow, 22, 0.9)
+    this.showToast(`${scene.bossName} 降临空域！`, 2.4)
     this.emitSnapshot(true)
   }
 
@@ -1032,7 +1078,10 @@ export class SkyDriftEngine {
     this.shake = Math.max(this.shake, heavy ? 0.58 : 0.22)
     const burstColor = e.kind === "bomber" ? "#f97316" : e.kind === "lancer" || e.kind === "weaver" ? "#2dd4bf" : e.kind === "viper" ? "#e879f9" : "#fb7185"
     this.spawnBurst(new THREE.Vector3(e.x, e.y, e.z), burstColor, heavy ? 26 : 16, heavy ? 17 : 13)
-    if (heavy) this.spawnBlastRing(new THREE.Vector3(e.x, e.y, e.z), burstColor, 7.8, 0.45)
+    if (heavy) {
+      this.spawnBlastRing(new THREE.Vector3(e.x, e.y, e.z), burstColor, 7.8, 0.45)
+      this.spawnArmorShards(new THREE.Vector3(e.x, e.y, e.z), "#1f2937", burstColor, 6)
+    }
     sfxEnemyExplode(heavy)
     if (Math.random() < arch.dropChance) this.spawnPickup(e.x, e.y, e.z)
     this.scene.remove(e.group)
@@ -1051,6 +1100,13 @@ export class SkyDriftEngine {
       this.showToast("战舰破甲 · 进入狂暴阶段！")
       this.spawnBurst(new THREE.Vector3(this.boss.x, this.boss.y, this.boss.z + 3), "#fbbf24", 30, 18)
       this.spawnBlastRing(new THREE.Vector3(this.boss.x, this.boss.y, this.boss.z + 3.5), "#fbbf24", 16, 0.65)
+      this.spawnBlastRing(new THREE.Vector3(this.boss.x, this.boss.y, this.boss.z + 1.5), "#f43f5e", 22, 0.85)
+      this.spawnArmorShards(
+        new THREE.Vector3(this.boss.x, this.boss.y, this.boss.z + 2.2),
+        this.boss.rig.hullMat.color.getStyle(),
+        this.boss.rig.hitFlashMats[1].color.getStyle(),
+        18,
+      )
       sfxBossWarning()
     }
     if (this.boss.hp <= 0) {
@@ -1058,6 +1114,7 @@ export class SkyDriftEngine {
       this.spawnBurst(bp, "#fde047", 42, 24)
       this.spawnBurst(bp.clone().add(new THREE.Vector3(-4.5, 0.5, 2)), "#fb923c", 28, 19)
       this.spawnBurst(bp.clone().add(new THREE.Vector3(4.5, 1.2, 2)), "#fb7185", 28, 19)
+      this.spawnArmorShards(bp, this.boss.rig.hullMat.color.getStyle(), "#f97316", 28)
       this.spawnBlastRing(bp, "#fde047", 28, 0.85)
       this.spawnBlastRing(bp.clone().add(new THREE.Vector3(0, 0, 2)), "#38bdf8", 20, 0.68)
       for (const eb of this.enemyBullets) this.scene.remove(eb.group)
@@ -1140,6 +1197,32 @@ export class SkyDriftEngine {
       this.particles.push({ mesh: m, vel, life: 0.42 + Math.random() * 0.25, maxLife: 0.65 })
     }
     baseMat.dispose()
+  }
+
+  /** 破甲与击沉时飞散的翻滚金属碎甲（带灼热橙边发光与重力下坠） */
+  private spawnArmorShards(pos: THREE.Vector3, hullHex: string, accentHex: string, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const isEmber = i % 3 === 0
+      const mat = new THREE.MeshStandardMaterial({
+        color: isEmber ? accentHex : hullHex,
+        emissive: isEmber ? "#f97316" : "#000000",
+        emissiveIntensity: isEmber ? 1.05 : 0,
+        metalness: 0.82,
+        roughness: 0.3,
+        transparent: true,
+        opacity: 1,
+      })
+      const m = new THREE.Mesh(this.debrisGeo, mat)
+      m.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 2.4))
+      const sc = 0.6 + Math.random() * 1.15
+      m.scale.set(sc, sc * (0.7 + Math.random() * 0.6), sc * (0.8 + Math.random() * 0.9))
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6)
+      const vel = new THREE.Vector3((Math.random() - 0.5) * 20, 4 + Math.random() * 12, 6 + Math.random() * 16)
+      const rotVel = new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9)
+      const maxLife = 1.05 + Math.random() * 0.65
+      this.scene.add(m)
+      this.debris.push({ mesh: m, vel, rotVel, life: maxLife, maxLife })
+    }
   }
 
   private applySceneImmediate(sc: SceneConfig): void {
@@ -1276,19 +1359,26 @@ export class SkyDriftEngine {
 
     if (this.phase === "menu" || this.phase === "gameover") {
       const { scene: previewScene } = resolveStageConfig(this.selectedStartStage)
+      if (this.craftSwitchTimer > 0) this.craftSwitchTimer = Math.max(0, this.craftSwitchTimer - dt)
+      const sw = this.craftSwitchTimer / 0.85
       this.speedOffset += dt * 16
       this.cloudOcean.uniforms.uSpeedOffset.value = this.speedOffset
-      const hoverY = 5.4 + Math.sin(this.time * 1.15) * 0.28
+      const hoverY = 5.4 + Math.sin(this.time * 1.15) * 0.28 + sw * 0.22
+      const flourishRoll = sw > 0 ? Math.sin((1 - sw) * Math.PI * 2) * 0.28 * sw : 0
       this.glider.root.position.set(Math.sin(this.time * 0.55) * 0.3, hoverY, 0)
-      this.glider.root.rotation.set(Math.sin(this.time * 0.85) * 0.03, Math.sin(this.time * 0.34) * 0.42, Math.cos(this.time * 0.55) * 0.1)
+      this.glider.root.rotation.set(Math.sin(this.time * 0.85) * 0.03 + sw * 0.08, Math.sin(this.time * 0.34) * 0.42, Math.cos(this.time * 0.55) * 0.1 + flourishRoll)
+      const isPortrait = this.camera.aspect < 0.85
+      const baseDist = isPortrait ? 11.4 : 9.2
+      const camDist = baseDist - Math.sin(sw * Math.PI) * (isPortrait ? 0.9 : 1.45)
       const camAngle = Math.sin(this.time * 0.24) * 0.46
-      const camY = hoverY + 2.15 + Math.cos(this.time * 0.32) * 0.28
-      this.camera.position.lerp(new THREE.Vector3(Math.sin(camAngle) * 9.2, camY, Math.cos(camAngle) * 9.2), 0.06)
-      this.camera.lookAt(0, hoverY + 0.1, -0.5)
+      const camY = hoverY + (isPortrait ? 2.55 : 2.15) + Math.cos(this.time * 0.32) * 0.28
+      this.camera.position.lerp(new THREE.Vector3(Math.sin(camAngle) * camDist, camY, Math.cos(camAngle) * camDist), 0.08)
+      this.camera.lookAt(0, hoverY + 0.05, -0.5)
       this.camera.rotation.z = 0
-      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, 48, 0.06)
+      const targetMenuFov = this.calcAspectFov(48 - Math.sin(sw * Math.PI) * 3.5)
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetMenuFov, 0.08)
       this.camera.updateProjectionMatrix()
-      this.stepGliderDetails(dt, 18, 0.08)
+      this.stepGliderDetails(dt, 18, 0.08 + sw * 0.52)
       this.stepProps(dt, 12, previewScene)
       this.stepWind(dt, 20)
       this.stepMotes(dt, 10)
@@ -1369,13 +1459,16 @@ export class SkyDriftEngine {
     this.fireCd -= dt
     if (this.fireCd <= 0) this.firePlayerWeapon()
 
-    const targetFov = this.empTimer > 0 ? 72 : 58 + (this.speed - 34) * 0.16
+    const bossIntro = Boolean(this.boss && this.boss.age < 2.2)
+    const rawFov = this.empTimer > 0 ? 72 : 58 + (this.speed - 34) * 0.16 + (bossIntro ? 4.5 : 0)
+    const targetFov = this.calcAspectFov(rawFov)
     this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 4.5)
     this.camera.updateProjectionMatrix()
     const shX = this.shake > 0.02 ? (Math.random() - 0.5) * this.shake : 0
     const shY = this.shake > 0.02 ? (Math.random() - 0.5) * this.shake : 0
-    this.camera.position.lerp(new THREE.Vector3(this.px * 0.48 + shX, this.py + 2.85 + shY, 10.6), dt * 7.0)
-    this.camera.lookAt(this.px * 0.25, this.py + 0.4, -24)
+    const camZ = (this.camera.aspect < 0.85 ? 12.6 : 10.6) + (bossIntro ? 1.6 : 0)
+    this.camera.position.lerp(new THREE.Vector3(this.px * 0.48 + shX, this.py + 2.85 + shY, camZ), dt * 7.0)
+    this.camera.lookAt(this.px * 0.25, this.py + (bossIntro ? 1.0 : 0.4), -24)
     this.camera.rotation.z += this.bank * 0.14
 
     if (!this.boss) {
@@ -1567,11 +1660,12 @@ export class SkyDriftEngine {
     const b = this.boss
     if (!b) return
     b.age += dt
-    b.z = THREE.MathUtils.lerp(b.z, -31, dt * 1.2)
+    b.z = THREE.MathUtils.lerp(b.z, -31, dt * (b.age < 2.2 ? 1.65 : 1.2))
     const ws = b.phase === 2 ? 0.95 : 0.62
     b.x = THREE.MathUtils.lerp(b.x, Math.sin(b.age * ws) * 5.6, dt * 2.2)
-    b.y = THREE.MathUtils.lerp(b.y, 6.4 + Math.cos(b.age * 0.72) * 1.35, dt * 2.2)
+    b.y = THREE.MathUtils.lerp(b.y, 6.4 + Math.cos(b.age * 0.72) * 1.35, dt * (b.age < 2.2 ? 1.85 : 2.2))
     b.rig.group.position.set(b.x, b.y, b.z)
+    b.rig.group.rotation.x = b.age < 2.2 ? (1 - b.age / 2.2) * 0.26 : THREE.MathUtils.lerp(b.rig.group.rotation.x, 0, dt * 4)
     b.rig.group.rotation.z = Math.cos(b.age * ws) * 0.08
     b.rig.coreRing1.rotation.z += dt * (b.phase === 2 ? 3.2 : 1.6)
     b.rig.coreRing2.rotation.y -= dt * (b.phase === 2 ? 2.8 : 1.4)
@@ -1593,7 +1687,9 @@ export class SkyDriftEngine {
       if (this.bossSparkCd <= 0) {
         this.bossSparkCd = 0.26
         const side = Math.random() < 0.5 ? -1 : 1
-        this.spawnBurst(new THREE.Vector3(b.x + side * (2.5 + Math.random() * 5), b.y + 0.6, b.z + (Math.random() - 0.5) * 3), "#fb923c", 4, 8)
+        const dp = new THREE.Vector3(b.x + side * (2.5 + Math.random() * 5), b.y + 0.6, b.z + (Math.random() - 0.5) * 3)
+        this.spawnBurst(dp, "#fb923c", 4, 8)
+        if (Math.random() < 0.35) this.spawnArmorShards(dp, b.rig.hullMat.color.getStyle(), "#f97316", 1)
       }
     } else {
       b.rig.hullMat.emissiveIntensity = 0.65
@@ -1863,6 +1959,17 @@ export class SkyDriftEngine {
       r.mesh.scale.setScalar(0.6 + p * r.maxScale)
       ;(r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - p) * (1 - p) * 0.9
     }
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i]
+      d.life -= dt
+      if (d.life <= 0) { this.scene.remove(d.mesh); (d.mesh.material as THREE.Material).dispose(); this.debris.splice(i, 1); continue }
+      d.vel.y -= dt * 16.5
+      d.mesh.position.addScaledVector(d.vel, dt)
+      d.mesh.rotation.x += d.rotVel.x * dt
+      d.mesh.rotation.y += d.rotVel.y * dt
+      d.mesh.rotation.z += d.rotVel.z * dt
+      ;(d.mesh.material as THREE.MeshStandardMaterial).opacity = Math.min(1, (d.life / d.maxLife) * 1.45)
+    }
   }
 
   private emitSnapshot(force: boolean, sceneName?: string): void {
@@ -1927,7 +2034,7 @@ export class SkyDriftEngine {
     this.motes.geometry.dispose(); this.moteMat.dispose()
     this.trailL.dispose(); this.trailR.dispose()
     this.envRT.dispose(); this.pmrem.dispose()
-    this.textures.dispose(); this.burstGeo.dispose(); this.blastRingGeo.dispose()
+    this.textures.dispose(); this.burstGeo.dispose(); this.blastRingGeo.dispose(); this.debrisGeo.dispose()
     this.bloomPass?.dispose()
     this.composer?.dispose()
     this.renderer.dispose()

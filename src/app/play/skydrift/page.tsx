@@ -79,6 +79,7 @@ export default function SkyDriftPage() {
   const [save, setSave] = useState<SkyDriftSave>(blankSkySave())
   const [finish, setFinish] = useState<(SkyFinishSummary & { newBest: boolean }) | null>(null)
   const [muted, setMuted] = useState(false)
+  const [touchHintVisible, setTouchHintVisible] = useState(true)
 
   useEffect(() => {
     setMuted(isSkyMuted())
@@ -135,19 +136,15 @@ export default function SkyDriftPage() {
     }
   }, [handleFinish])
 
-  // 触控与鼠标指针拖动操控飞艇（仅游玩态生效）
-  const updatePointer = (e: React.PointerEvent<HTMLDivElement>, active: boolean) => {
+  // 相对拖拽操控（手机单指/鼠标按住任意处拖动，避免手指遮挡战机与跳点）
+  const pointerCoords = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = stageRef.current
-    const eng = engineRef.current
-    if (!el || !eng || snap.phase !== "playing") return
-    if (!active) {
-      eng.setPointerNormalized(0, 0, false)
-      return
-    }
+    if (!el) return null
     const rect = el.getBoundingClientRect()
-    const nx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1
-    const ny = -(((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1)
-    eng.setPointerNormalized(nx, ny, true)
+    return {
+      nx: ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+      ny: -(((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1),
+    }
   }
 
   const pickCraft = (id: CraftId) => {
@@ -203,15 +200,20 @@ export default function SkyDriftPage() {
         onPointerDown={(e) => {
           if (snap.phase !== "playing") return
           e.currentTarget.setPointerCapture?.(e.pointerId)
-          updatePointer(e, true)
+          const pt = pointerCoords(e)
+          if (pt) {
+            setTouchHintVisible(false)
+            engineRef.current?.beginTouchDrag(pt.nx, pt.ny)
+          }
         }}
         onPointerMove={(e) => {
           if (snap.phase !== "playing") return
           if (e.pointerType === "mouse" && e.buttons === 0) return
-          updatePointer(e, true)
+          const pt = pointerCoords(e)
+          if (pt) engineRef.current?.moveTouchDrag(pt.nx, pt.ny)
         }}
-        onPointerUp={(e) => updatePointer(e, false)}
-        onPointerCancel={(e) => updatePointer(e, false)}
+        onPointerUp={() => engineRef.current?.endTouchDrag()}
+        onPointerCancel={() => engineRef.current?.endTouchDrag()}
       />
 
       {/* 游玩态顶部 HUD（留出 top-14 避开 PlayShell「游戏中心 / 全屏」胶囊） */}
@@ -338,7 +340,14 @@ export default function SkyDriftPage() {
 
       {/* 游玩态底部：当前武器与等级 + 双格 EMP 能量条 + 清屏大招按钮 */}
       {inPlay && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 px-4 md:bottom-6">
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 px-3 sm:bottom-5 sm:px-4">
+          {touchHintVisible && snap.phase === "playing" && !snap.toast && (
+            <div className="mx-auto mb-2 flex justify-center sm:hidden">
+              <div className="rounded-full border border-white/20 bg-slate-950/55 px-3 py-0.5 text-[10.5px] font-medium text-sky-100/90 backdrop-blur-sm">
+                单指相对拖拽操控 · 不遮挡战机
+              </div>
+            </div>
+          )}
           {snap.toast && (
             <div className="mx-auto mb-2.5 flex justify-center">
               <div className="rounded-full border border-amber-300/55 bg-slate-950/70 px-4 py-1 text-xs font-bold tracking-wide text-amber-200 shadow-lg backdrop-blur-md">
@@ -394,22 +403,22 @@ export default function SkyDriftPage() {
 
       {/* 通透主菜单：零遮挡欣赏 3D 飞艇与浮空群岛 */}
       {snap.phase === "menu" && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-4 pt-16 sm:p-8 sm:pt-20">
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-3 pt-14 sm:p-8 sm:pt-20">
           {/* 顶部左侧轻柔渐暗晕影，保障明亮天穹下标题与副标题清晰易读 */}
           <div
             className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-56"
             style={{ background: "radial-gradient(ellipse 60% 100% at 14% 18%, rgba(4,9,22,0.52) 0%, rgba(4,9,22,0.0) 100%)" }}
           />
-          <div className="mx-auto flex w-full max-w-5xl items-start justify-between gap-4">
+          <div className="mx-auto flex w-full max-w-5xl items-start justify-between gap-3 sm:gap-4">
             <div className="drop-shadow-[0_2px_16px_rgba(15,23,42,0.55)]">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/35 bg-slate-950/35 px-3 py-0.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.2em] text-amber-100 backdrop-blur-md">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-white/35 bg-slate-950/35 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-amber-100 backdrop-blur-md sm:px-3 sm:text-[10.5px]">
                 <Sparkles size={11} />
                 3D SKY COMBAT
               </div>
-              <h1 className="mt-2 text-4xl font-black tracking-tight text-white sm:text-5xl">
+              <h1 className="mt-1.5 text-3xl font-black tracking-tight text-white sm:mt-2 sm:text-5xl">
                 星海巡航
               </h1>
-              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-white/92 sm:text-sm">
+              <p className="mt-1 max-w-[235px] text-[11px] leading-relaxed text-white/92 sm:mt-1.5 sm:max-w-md sm:text-sm">
                 驾驭未来翼艇穿梭星轨夜航、量子霓城、苍穹裂隙、渊海磁暴与恒星日冕，迎击六类敌机、五型弹幕与五大巨型战舰 BOSS。
               </p>
             </div>
@@ -523,11 +532,31 @@ export default function SkyDriftPage() {
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-white/10 pt-2 text-[11px] text-white/80">
-              <span>{CRAFT_SPECS[craft].desc}</span>
-              <span className="whitespace-nowrap font-mono text-[10.5px] text-sky-200">
-                护盾 {CRAFT_SPECS[craft].maxShield} · 机动 {Math.round(CRAFT_SPECS[craft].handling * 100)}% · 充能 {Math.round(CRAFT_SPECS[craft].boostRate * 100)}%
-              </span>
+            <div className="flex flex-col gap-2 border-t border-white/10 pt-2 text-[11px] text-white/80 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <span className="truncate">{CRAFT_SPECS[craft].desc}</span>
+              <div className="grid shrink-0 grid-cols-3 gap-2.5 sm:w-[270px]">
+                {[
+                  { label: "护盾", val: `${CRAFT_SPECS[craft].maxShield}`, pct: (CRAFT_SPECS[craft].maxShield / 4) * 100 },
+                  { label: "机动", val: `${Math.round(CRAFT_SPECS[craft].handling * 100)}%`, pct: Math.min(100, (CRAFT_SPECS[craft].handling / 1.25) * 100) },
+                  { label: "充能", val: `${Math.round(CRAFT_SPECS[craft].boostRate * 100)}%`, pct: Math.min(100, (CRAFT_SPECS[craft].boostRate / 1.32) * 100) },
+                ].map((stat) => (
+                  <div key={stat.label} className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between text-[9.5px] font-mono">
+                      <span className="text-white/60">{stat.label}</span>
+                      <span className="font-bold text-white/90">{stat.val}</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${Math.round(stat.pct)}%`,
+                          background: `linear-gradient(90deg, ${CRAFT_SPECS[craft].accentColor}, ${CRAFT_SPECS[craft].glowColor})`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
