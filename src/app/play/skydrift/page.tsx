@@ -43,6 +43,7 @@ import { SCENES, SCENE_ORDER } from "@play/lib/skydrift-scenes"
 import {
   ACHIEVEMENTS,
   calcRunShards,
+  calcUpgradeBonuses,
   evaluateAchievements,
   getDailyChallenge,
   getTodayKey,
@@ -367,6 +368,11 @@ export default function SkyDriftPage() {
   const empCharges = Math.floor(snap.overdrive / EMP_COST)
   const wSpec = WEAPON_SPECS[snap.weapon]
   const bossPct = snap.bossMaxHp > 0 ? Math.max(0, Math.min(100, (snap.bossHp / snap.bossMaxHp) * 100)) : 0
+  const upBonus = calcUpgradeBonuses(save.upgrades)
+  const canAffordUpgrade = UPGRADE_SPECS.some((s) => {
+    const lv = save.upgrades[s.key]
+    return lv < MAX_UPGRADE_LEVEL && save.shards >= s.costs[lv]
+  })
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#060d1f] select-none">
@@ -467,9 +473,13 @@ export default function SkyDriftPage() {
                     {snap.bossPhase === 2 ? "PHASE II · 狂暴" : `${snap.bossHp} / ${snap.bossMaxHp}`}
                   </span>
                 </div>
-                <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div className="relative mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-white/15">
                   <div
-                    className={`h-full rounded-full transition-all duration-75 ${
+                    className="absolute inset-y-0 left-0 rounded-full bg-amber-100/60 transition-all duration-500 ease-out"
+                    style={{ width: `${bossPct}%` }}
+                  />
+                  <div
+                    className={`relative h-full rounded-full transition-all duration-75 ${
                       snap.bossPhase === 2
                         ? "bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300 shadow-[0_0_12px_rgba(251,146,60,0.85)]"
                         : "bg-gradient-to-r from-rose-600 to-pink-400"
@@ -508,11 +518,15 @@ export default function SkyDriftPage() {
         </div>
       )}
 
-      {/* 低护盾警示红晕（仅剩 1 点护盾时轻柔脉冲提示，不遮挡弹幕视线） */}
-      {snap.phase === "playing" && snap.shield === 1 && (
+      {/* 低护盾警示红晕 / BOSS 警报红边脉冲（不遮挡弹幕视线） */}
+      {snap.phase === "playing" && (snap.shield === 1 || (snap.bossWarning && !snap.bossActive)) && (
         <div
           className="pointer-events-none absolute inset-0 z-10 animate-pulse"
-          style={{ boxShadow: "inset 0 0 88px rgba(244,63,94,0.42)" }}
+          style={{
+            boxShadow: snap.shield === 1
+              ? "inset 0 0 88px rgba(244,63,94,0.42)"
+              : "inset 0 0 72px rgba(244,63,94,0.28)",
+          }}
         />
       )}
 
@@ -616,8 +630,11 @@ export default function SkyDriftPage() {
                   type="button"
                   onClick={() => { sfxUiSelect(); setModal("upgrades") }}
                   aria-label="机库改装"
-                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-amber-300/35 bg-slate-950/48 px-2.5 font-mono text-[11px] font-bold text-amber-200 backdrop-blur-md transition hover:border-amber-300/70 hover:bg-slate-950/68"
+                  className="relative inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-amber-300/35 bg-slate-950/48 px-2.5 font-mono text-[11px] font-bold text-amber-200 backdrop-blur-md transition hover:border-amber-300/70 hover:bg-slate-950/68"
                 >
+                  {canAffordUpgrade && (
+                    <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.95)] ring-2 ring-slate-950/80 animate-pulse" />
+                  )}
                   <Wrench size={13} className="text-amber-300" />
                   <span>{save.shards}</span>
                 </button>
@@ -830,18 +847,45 @@ export default function SkyDriftPage() {
               </button>
             </div>
 
-            <div className="flex flex-col gap-2 border-t border-white/10 pt-2 text-[11px] text-white/80 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <span className="truncate">{CRAFT_SPECS[craft].desc}</span>
+            <div
+              className="flex flex-col gap-2 border-t border-white/10 pt-2 text-[11px] text-white/80 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+              title="快捷键：1-5 切换战区 · Enter 开始巡航"
+            >
+              <span className="truncate">
+                {CRAFT_SPECS[craft].desc}
+                {upBonus.dmgMult > 1 && (
+                  <span className="ml-1.5 font-mono text-[10px] font-bold text-amber-300">
+                    · 火力+{Math.round((upBonus.dmgMult - 1) * 100)}%
+                  </span>
+                )}
+              </span>
               <div className="grid shrink-0 grid-cols-3 gap-2.5 sm:w-[270px]">
                 {[
-                  { label: "护盾", val: `${CRAFT_SPECS[craft].maxShield}`, pct: (CRAFT_SPECS[craft].maxShield / 4) * 100 },
-                  { label: "机动", val: `${Math.round(CRAFT_SPECS[craft].handling * 100)}%`, pct: Math.min(100, (CRAFT_SPECS[craft].handling / 1.25) * 100) },
-                  { label: "充能", val: `${Math.round(CRAFT_SPECS[craft].boostRate * 100)}%`, pct: Math.min(100, (CRAFT_SPECS[craft].boostRate / 1.32) * 100) },
+                  {
+                    label: "护盾",
+                    val: `${CRAFT_SPECS[craft].maxShield + upBonus.extraShield}`,
+                    boosted: upBonus.extraShield > 0,
+                    pct: Math.min(100, ((CRAFT_SPECS[craft].maxShield + upBonus.extraShield) / 5) * 100),
+                  },
+                  {
+                    label: "机动",
+                    val: `${Math.round(CRAFT_SPECS[craft].handling * 100)}%`,
+                    boosted: false,
+                    pct: Math.min(100, (CRAFT_SPECS[craft].handling / 1.25) * 100),
+                  },
+                  {
+                    label: "充能",
+                    val: `${Math.round(CRAFT_SPECS[craft].boostRate * upBonus.boostMult * 100)}%`,
+                    boosted: upBonus.boostMult > 1,
+                    pct: Math.min(100, (CRAFT_SPECS[craft].boostRate * upBonus.boostMult / 1.75) * 100),
+                  },
                 ].map((stat) => (
                   <div key={stat.label} className="flex flex-col gap-0.5">
                     <div className="flex items-center justify-between text-[9.5px] font-mono">
                       <span className="text-white/60">{stat.label}</span>
-                      <span className="font-bold text-white/90">{stat.val}</span>
+                      <span className={`font-bold ${stat.boosted ? "text-emerald-300" : "text-white/90"}`}>
+                        {stat.val}
+                      </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
                       <div

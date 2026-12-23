@@ -58,11 +58,13 @@ import {
   type SkyTextures,
 } from "./skydrift-meshes"
 import {
+  setSkyBgmBoss,
   sfxBossExplode,
   sfxBossWarning,
   sfxCrash,
   sfxCrystal,
   sfxEmpBomb,
+  sfxEmpReady,
   sfxEnemyExplode,
   sfxEnemyHit,
   sfxGameOver,
@@ -72,6 +74,8 @@ import {
   sfxPowerup,
   sfxRing,
   sfxSmash,
+  startSkyBgm,
+  stopSkyBgm,
 } from "./skydrift-audio"
 
 interface GateItem {
@@ -140,6 +144,7 @@ interface BossState {
   rig: BossRig
   archetype: BossArchetype
   bulletStyle: BulletStyle
+  baseGlowHex: string
   name: string
   x: number
   y: number
@@ -384,6 +389,9 @@ export class SkyDriftEngine {
   private toastText = ""
   private slowMoTimer = 0
   private craftSwitchTimer = 0
+  private fireRecoil = 0
+  private lastEmpCharges = 1
+  private squadPatternIdx = 0
   private bossSparkCd = 0
   private ringZCursor = -85
   private lastSnapAt = 0
@@ -415,7 +423,10 @@ export class SkyDriftEngine {
   private cPlanetRing = new THREE.Color()
   private cPlanetGlow = new THREE.Color()
   private cMote = new THREE.Color()
+  private cTarget = new THREE.Color()
   private vPlanetPos = new THREE.Vector3(-56, 35, -198)
+  private vCamTarget = new THREE.Vector3()
+  private vReticleTarget = new THREE.Vector3()
   private vTemp = new THREE.Vector3()
 
   constructor(
@@ -791,8 +802,16 @@ export class SkyDriftEngine {
   }
 
   public togglePause(): void {
-    if (this.phase === "playing") { this.phase = "paused"; this.emitSnapshot(true) }
-    else if (this.phase === "paused") { this.phase = "playing"; this.lastNow = performance.now(); this.emitSnapshot(true) }
+    if (this.phase === "playing") {
+      this.phase = "paused"
+      stopSkyBgm()
+      this.emitSnapshot(true)
+    } else if (this.phase === "paused") {
+      this.phase = "playing"
+      this.lastNow = performance.now()
+      startSkyBgm(Boolean(this.boss))
+      this.emitSnapshot(true)
+    }
   }
 
   /** 页面切后台或失焦时自动暂停，防止玩家后台阵亡 */
@@ -801,6 +820,7 @@ export class SkyDriftEngine {
       this.endTouchDrag()
       this.keys.clear()
       this.phase = "paused"
+      stopSkyBgm()
       this.emitSnapshot(true)
     }
   }
@@ -825,9 +845,10 @@ export class SkyDriftEngine {
     this.weapon = spec.startWeapon
     this.weaponLevel = Math.min(3, Math.max(1, Math.ceil(this.stage / 2)))
     this.overdrive = Math.min(100, 60 + bonus.startOverdriveBonus); this.empTimer = 0; this.rapidTimer = 0; this.invulnTimer = 0
-    this.shake = 0; this.waveTimer = 0; this.fireCd = 0.2
-    this.stageWaveTime = 0; this.squadCd = 1.2; this.heavyCd = 7.4; this.bossWarningTimer = 0
-    this.slowMoTimer = 0; this.toastTimer = 0
+    this.lastEmpCharges = Math.floor(this.overdrive / EMP_COST)
+    this.shake = 0; this.waveTimer = 0; this.fireCd = 0.2; this.fireRecoil = 0
+    this.stageWaveTime = 0; this.squadCd = 1.2; this.heavyCd = 7.4; this.bossWarningTimer = 0; this.bossSparkCd = 0
+    this.slowMoTimer = 0; this.toastTimer = 0; this.craftSwitchTimer = 0; this.squadPatternIdx = 0
     this.ringZCursor = -75
     this.phase = "playing"
 
@@ -851,11 +872,13 @@ export class SkyDriftEngine {
     this.spawnLightSquad(starterKind, 3, 0, 6.2)
 
     sfxLaunch()
+    startSkyBgm(false)
     this.emitSnapshot(true)
   }
 
   public backToMenu(): void {
     this.clearDynamicEntities()
+    stopSkyBgm()
     this.phase = "menu"
     this.px = 0; this.py = 5.4; this.bank = 0; this.pitch = 0
     this.empTimer = 0; this.rapidTimer = 0; this.sectorBannerTimer = 0; this.toastTimer = 0; this.slowMoTimer = 0
@@ -915,11 +938,18 @@ export class SkyDriftEngine {
     const arch = ENEMY_ARCHETYPES[kind]
     const { scene } = resolveStageConfig(this.stage)
     const maxHp = arch.baseHp + (this.stage - 1) * arch.hpPerStage
+    const pattern = this.squadPatternIdx % 3
+    this.squadPatternIdx += 1
+    const slopeDir = this.squadPatternIdx % 2 === 0 ? 1 : -1
     for (let i = 0; i < count; i++) {
       const offsetIdx = i - (count - 1) * 0.5
-      const tx = THREE.MathUtils.clamp(centerX + offsetIdx * 3.8, -FLIGHT_BOUNDS.halfW + 1.8, FLIGHT_BOUNDS.halfW - 1.8)
-      const ty = THREE.MathUtils.clamp(centerY + Math.abs(offsetIdx) * 1.15 - 0.6, FLIGHT_BOUNDS.minY + 1.2, FLIGHT_BOUNDS.maxY - 1.0)
-      const tz = -26 - Math.abs(offsetIdx) * 4.5 - Math.random() * 4
+      // 3 种编队阵型：0=V 型楔队 1=斜向梯队 2=一字横排弹幕阵
+      const spacingX = pattern === 2 ? 4.3 : 3.8
+      const dyOffset = pattern === 0 ? Math.abs(offsetIdx) * 1.15 - 0.6 : pattern === 1 ? offsetIdx * 0.92 * slopeDir : 0
+      const dzOffset = pattern === 0 ? -Math.abs(offsetIdx) * 4.5 : pattern === 1 ? -i * 3.8 : 0
+      const tx = THREE.MathUtils.clamp(centerX + offsetIdx * spacingX, -FLIGHT_BOUNDS.halfW + 1.8, FLIGHT_BOUNDS.halfW - 1.8)
+      const ty = THREE.MathUtils.clamp(centerY + dyOffset, FLIGHT_BOUNDS.minY + 1.2, FLIGHT_BOUNDS.maxY - 1.0)
+      const tz = -26 + dzOffset - Math.random() * 3.5
 
       const rig = createEnemyMeshByKind(kind, this.textures, scene.enemyHullTint, scene.enemyAccentTint)
       rig.group.position.set(tx * 1.35, ty + 4.2, -88 - i * 6)
@@ -964,13 +994,14 @@ export class SkyDriftEngine {
     this.scene.add(rig.group)
     const maxHp = Math.round(780 * cfg.bossHpScale)
     this.boss = {
-      rig, archetype: scene.bossArchetype, bulletStyle: scene.bossBulletStyle,
+      rig, archetype: scene.bossArchetype, bulletStyle: scene.bossBulletStyle, baseGlowHex: scene.bossGlow,
       name: scene.bossName, x: 0, y: 18, z: -124,
       hp: maxHp, maxHp, phase: 1, age: 0,
       turretCd: 2.1, spreadCd: 3.0, spiralCd: 1.2, escortCd: 9.0, spiralAngle: 0, flashTimer: 0,
     }
     this.spawnBlastRing(new THREE.Vector3(0, 14, -108), scene.bossGlow, 22, 0.9)
     this.showToast(`${scene.bossName} 降临空域！`, 2.4)
+    setSkyBgmBoss(true)
     this.emitSnapshot(true)
   }
 
@@ -1043,6 +1074,7 @@ export class SkyDriftEngine {
       }
       this.fireCd = this.rapidTimer > 0 ? 0.11 : 0.155
     }
+    this.fireRecoil = Math.min(0.16, this.fireRecoil + (this.weapon === "spread" ? 0.1 : 0.05))
     sfxLaser(this.weapon)
   }
 
@@ -1179,6 +1211,7 @@ export class SkyDriftEngine {
       const next = resolveStageConfig(this.stage)
       this.sectorBannerText = next.displayTitle
       this.sectorBannerTimer = 3.2
+      setSkyBgmBoss(false)
       sfxBossExplode()
       this.emitSnapshot(true)
     }
@@ -1194,6 +1227,7 @@ export class SkyDriftEngine {
     sfxCrash()
     if (this.shield <= 0) {
       this.phase = "gameover"
+      stopSkyBgm()
       this.reticle.group.visible = false
       sfxGameOver()
       this.emitSnapshot(true, sceneName)
@@ -1280,21 +1314,21 @@ export class SkyDriftEngine {
 
   private applySceneSmooth(sc: SceneConfig, dt: number): void {
     const k = Math.min(1, dt * 1.4)
-    this.cZenith.lerp(new THREE.Color(sc.zenith), k)
-    this.cHorizon.lerp(new THREE.Color(sc.horizon), k)
-    this.cSun.lerp(new THREE.Color(sc.sunColor), k)
-    this.cFog.lerp(new THREE.Color(sc.fogColor), k)
-    this.cCloudTop.lerp(new THREE.Color(sc.cloudTop), k)
-    this.cCloudBot.lerp(new THREE.Color(sc.cloudBot), k)
-    this.cCloudRim.lerp(new THREE.Color(sc.cloudRim), k)
-    this.cAccent.lerp(new THREE.Color(sc.accentGlow), k)
-    this.cAmbient.lerp(new THREE.Color(sc.ambientColor), k)
-    this.cKey.lerp(new THREE.Color(sc.keyLightColor), k)
-    this.cRim.lerp(new THREE.Color(sc.rimLightColor), k)
-    this.cPlanet.lerp(new THREE.Color(sc.planetColor), k)
-    this.cPlanetRing.lerp(new THREE.Color(sc.planetRingColor), k)
-    this.cPlanetGlow.lerp(new THREE.Color(sc.planetGlowColor), k)
-    this.cMote.lerp(new THREE.Color(sc.ambientMoteColor), k)
+    this.cZenith.lerp(this.cTarget.set(sc.zenith), k)
+    this.cHorizon.lerp(this.cTarget.set(sc.horizon), k)
+    this.cSun.lerp(this.cTarget.set(sc.sunColor), k)
+    this.cFog.lerp(this.cTarget.set(sc.fogColor), k)
+    this.cCloudTop.lerp(this.cTarget.set(sc.cloudTop), k)
+    this.cCloudBot.lerp(this.cTarget.set(sc.cloudBot), k)
+    this.cCloudRim.lerp(this.cTarget.set(sc.cloudRim), k)
+    this.cAccent.lerp(this.cTarget.set(sc.accentGlow), k)
+    this.cAmbient.lerp(this.cTarget.set(sc.ambientColor), k)
+    this.cKey.lerp(this.cTarget.set(sc.keyLightColor), k)
+    this.cRim.lerp(this.cTarget.set(sc.rimLightColor), k)
+    this.cPlanet.lerp(this.cTarget.set(sc.planetColor), k)
+    this.cPlanetRing.lerp(this.cTarget.set(sc.planetRingColor), k)
+    this.cPlanetGlow.lerp(this.cTarget.set(sc.planetGlowColor), k)
+    this.cMote.lerp(this.cTarget.set(sc.ambientMoteColor), k)
     this.vPlanetPos.set(sc.planetPos[0], sc.planetPos[1], sc.planetPos[2])
     this.orbitalPlanet.group.position.lerp(this.vPlanetPos, k * 0.6)
     this.orbitalPlanet.ring.rotation.x = THREE.MathUtils.lerp(this.orbitalPlanet.ring.rotation.x, Math.PI * sc.planetRingTilt, k)
@@ -1411,12 +1445,15 @@ export class SkyDriftEngine {
       const camDist = baseDist - Math.sin(sw * Math.PI) * (isPortrait ? 0.9 : 1.45)
       const camAngle = Math.sin(this.time * 0.24) * 0.46
       const camY = hoverY + (isPortrait ? 2.55 : 2.15) + Math.cos(this.time * 0.32) * 0.28
-      this.camera.position.lerp(new THREE.Vector3(Math.sin(camAngle) * camDist, camY, Math.cos(camAngle) * camDist), 0.08)
+      this.camera.position.lerp(this.vCamTarget.set(Math.sin(camAngle) * camDist, camY, Math.cos(camAngle) * camDist), 0.08)
       this.camera.lookAt(0, hoverY + 0.05, -0.5)
       this.camera.rotation.z = 0
       const targetMenuFov = this.calcAspectFov(48 - Math.sin(sw * Math.PI) * 3.5)
-      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetMenuFov, 0.08)
-      this.camera.updateProjectionMatrix()
+      const nextMenuFov = THREE.MathUtils.lerp(this.camera.fov, targetMenuFov, 0.08)
+      if (Math.abs(nextMenuFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextMenuFov
+        this.camera.updateProjectionMatrix()
+      }
       this.stepGliderDetails(dt, 18, 0.08 + sw * 0.52)
       this.stepProps(dt, 12, previewScene)
       this.stepWind(dt, 20)
@@ -1435,6 +1472,13 @@ export class SkyDriftEngine {
     this.shake = Math.max(0, this.shake - dt * 2.8)
 
     this.overdrive = Math.min(100, this.overdrive + dt * 2.6 * spec.boostRate * calcUpgradeBonuses(this.upgrades).boostMult)
+    const curEmpCharges = Math.floor(this.overdrive / EMP_COST)
+    if (curEmpCharges > this.lastEmpCharges) {
+      sfxEmpReady()
+      this.showToast(curEmpCharges >= 2 ? "EMP 双格蓄满！" : "EMP 充能就绪！", 1.35)
+    }
+    this.lastEmpCharges = curEmpCharges
+    this.fireRecoil = Math.max(0, this.fireRecoil - dt * 1.1)
     const targetSpeed = this.empTimer > 0 ? 54 : Math.min(50, 34 + (this.stage - 1) * 2.8)
     this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, dt * 3.8)
     const moveZ = this.speed * dt
@@ -1463,8 +1507,8 @@ export class SkyDriftEngine {
     this.py = THREE.MathUtils.clamp(this.py + this.vy * dt, FLIGHT_BOUNDS.minY, FLIGHT_BOUNDS.maxY)
     this.bank = THREE.MathUtils.lerp(this.bank, -this.vx * 0.036, dt * 9.5)
     this.pitch = THREE.MathUtils.lerp(this.pitch, this.vy * 0.026, dt * 9.5)
-    this.glider.root.position.set(this.px, this.py, 0)
-    this.glider.root.rotation.set(this.pitch, -this.vx * 0.012, this.bank)
+    this.glider.root.position.set(this.px, this.py, this.fireRecoil)
+    this.glider.root.rotation.set(this.pitch + this.fireRecoil * 0.14, -this.vx * 0.012, this.bank)
 
     this.stepGliderDetails(dt, this.speed, this.empTimer > 0 ? 1.0 : this.rapidTimer > 0 ? 0.55 : 0.0)
     const sm = this.glider.shieldMesh.material as THREE.MeshBasicMaterial
@@ -1484,12 +1528,12 @@ export class SkyDriftEngine {
 
     const aimTarget = this.findBestAimTarget()
     if (aimTarget) {
-      this.reticle.group.position.lerp(new THREE.Vector3(aimTarget.x, aimTarget.y, aimTarget.z + 1.2), dt * 14)
+      this.reticle.group.position.lerp(this.vReticleTarget.set(aimTarget.x, aimTarget.y, aimTarget.z + 1.2), dt * 14)
       this.reticle.group.rotation.z += dt * 2.2
       this.reticle.mat.color.set("#fb7185"); this.reticle.mat.opacity = 0.88
       this.reticle.group.scale.setScalar(1.0 + Math.sin(this.time * 14) * 0.08)
     } else {
-      this.reticle.group.position.lerp(new THREE.Vector3(this.px, this.py, -32), dt * 10)
+      this.reticle.group.position.lerp(this.vReticleTarget.set(this.px, this.py, -32), dt * 10)
       this.reticle.group.rotation.z += dt * 0.6
       this.reticle.mat.color.set("#7dd3fc"); this.reticle.mat.opacity = 0.48
       this.reticle.group.scale.setScalar(0.95)
@@ -1501,12 +1545,15 @@ export class SkyDriftEngine {
     const bossIntro = Boolean(this.boss && this.boss.age < 2.2)
     const rawFov = this.empTimer > 0 ? 72 : 58 + (this.speed - 34) * 0.16 + (bossIntro ? 4.5 : 0)
     const targetFov = this.calcAspectFov(rawFov)
-    this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 4.5)
-    this.camera.updateProjectionMatrix()
+    const nextFov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 4.5)
+    if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+      this.camera.fov = nextFov
+      this.camera.updateProjectionMatrix()
+    }
     const shX = this.shake > 0.02 ? (Math.random() - 0.5) * this.shake : 0
     const shY = this.shake > 0.02 ? (Math.random() - 0.5) * this.shake : 0
     const camZ = (this.camera.aspect < 0.85 ? 13.6 : 10.6) + (bossIntro ? 1.6 : 0)
-    this.camera.position.lerp(new THREE.Vector3(this.px * 0.48 + shX, this.py + 2.85 + shY, camZ), dt * 7.0)
+    this.camera.position.lerp(this.vCamTarget.set(this.px * 0.48 + shX, this.py + 2.85 + shY, camZ), dt * 7.0)
     this.camera.lookAt(this.px * 0.25, this.py + (bossIntro ? 1.0 : 0.4), -24)
     this.camera.rotation.z += this.bank * 0.14
 
@@ -1731,7 +1778,9 @@ export class SkyDriftEngine {
         if (Math.random() < 0.35) this.spawnArmorShards(dp, b.rig.hullMat.color.getStyle(), "#f97316", 1)
       }
     } else {
+      b.rig.hullMat.emissive.set(b.baseGlowHex)
       b.rig.hullMat.emissiveIntensity = 0.65
+      b.rig.hitFlashMats[1].emissive.set("#000000")
       b.rig.hitFlashMats[1].emissiveIntensity = 0
     }
 
@@ -2049,6 +2098,7 @@ export class SkyDriftEngine {
 
   public dispose(): void {
     this.disposed = true
+    stopSkyBgm()
     cancelAnimationFrame(this.rafId)
     this.ro.disconnect()
     window.removeEventListener("keydown", this.onKeyDown)

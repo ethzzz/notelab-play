@@ -179,3 +179,60 @@ export function sfxUiConfirm(): void {
   tone(520, 780, 0.08, 0.045, "sine", 0)
   tone(780, 1040, 0.11, 0.04, "triangle", 0.04)
 }
+
+/** EMP 单格充能就绪提示音 */
+export function sfxEmpReady(): void {
+  tone(660, 990, 0.11, 0.045, "sine", 0)
+  tone(990, 1320, 0.16, 0.04, "triangle", 0.06)
+}
+
+// ==================== 程序化低负担科幻氛围律动（零外部音频） ====================
+
+let bgmTimer: number | null = null
+let bgmStep = 0
+let bgmActive = false
+let bgmBoss = false
+
+const BGM_BASS_NORMAL = [65.41, 65.41, 77.78, 65.41, 58.27, 58.27, 73.42, 65.41]
+const BGM_ARP_NORMAL = [261.63, 311.13, 392.0, 523.25, 392.0, 311.13, 349.23, 293.66]
+const BGM_BASS_BOSS = [55.0, 55.0, 61.74, 55.0, 65.41, 61.74, 51.91, 55.0]
+const BGM_ARP_BOSS = [220.0, 261.63, 329.63, 415.3, 329.63, 293.66, 261.63, 329.63]
+
+function playBgmTick(): void {
+  if (!bgmActive || isSkyMuted()) return
+  const step = bgmStep % 8
+  const bass = (bgmBoss ? BGM_BASS_BOSS : BGM_BASS_NORMAL)[step]
+  const arp = (bgmBoss ? BGM_ARP_BOSS : BGM_ARP_NORMAL)[step]
+  // 极轻柔低频脉冲，营造巡航推力感而不盖过主炮与打击音效
+  tone(bass, bass * 0.98, bgmBoss ? 0.16 : 0.2, bgmBoss ? 0.026 : 0.02, "triangle", 0)
+  if (step % 2 === 0 || bgmBoss) {
+    tone(arp, arp, bgmBoss ? 0.11 : 0.15, bgmBoss ? 0.015 : 0.012, "sine", 0.01)
+  }
+  bgmStep += 1
+}
+
+export function startSkyBgm(bossMode = false): void {
+  bgmActive = true
+  bgmBoss = bossMode
+  if (typeof window === "undefined") return
+  if (bgmTimer !== null) {
+    window.clearInterval(bgmTimer)
+    bgmTimer = null
+  }
+  const intervalMs = bossMode ? 195 : 260
+  bgmTimer = window.setInterval(playBgmTick, intervalMs)
+}
+
+export function setSkyBgmBoss(bossMode: boolean): void {
+  if (bgmBoss === bossMode) return
+  bgmBoss = bossMode
+  if (bgmActive) startSkyBgm(bossMode)
+}
+
+export function stopSkyBgm(): void {
+  bgmActive = false
+  if (typeof window !== "undefined" && bgmTimer !== null) {
+    window.clearInterval(bgmTimer)
+    bgmTimer = null
+  }
+}
