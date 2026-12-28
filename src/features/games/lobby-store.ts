@@ -370,26 +370,44 @@ function parseSkyDriftData(raw: any, updatedAtMs: number, isCloud: boolean): Gam
   const bestScore = safeNum(obj.bestScore)
   const bestDist = safeNum(obj.bestDist)
   const bestCombo = safeNum(obj.bestCombo)
-  const totalRings = safeNum(obj.totalRings)
+  const totalKills = safeNum(obj.totalKills)
+  const totalBosses = safeNum(obj.totalBosses)
+  const clearedSectors = Array.isArray(obj.sectorCleared)
+    ? new Set(obj.sectorCleared.filter((n: unknown) => typeof n === "number" && n >= 1 && n <= 5)).size
+    : 0
   const ts = Math.max(updatedAtMs, safeNum(obj.updatedAt))
-  if (runs <= 0 && bestScore <= 0 && bestDist <= 0) {
+  if (runs <= 0 && bestScore <= 0 && bestDist <= 0 && totalKills <= 0) {
     return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
   }
+  const hasCombatStats = totalKills > 0 || totalBosses > 0 || clearedSectors > 0
+  const metrics: ProgressMetric[] = hasCombatStats
+    ? [
+        { label: "最高分", value: fmtInt(bestScore) },
+        { label: "累计击毁", value: fmtInt(totalKills) },
+        { label: clearedSectors > 0 ? "制霸战区" : "击沉首领", value: clearedSectors > 0 ? `${clearedSectors}/5` : `${fmtInt(totalBosses)} 艘` },
+      ]
+    : [
+        { label: "最高分", value: fmtInt(bestScore) },
+        { label: "最远航程", value: `${fmtInt(bestDist)}m` },
+        { label: "最高连击", value: `×${Math.max(1, bestCombo)}` },
+      ]
   return {
     hasProgress: true,
-    metrics: [
-      { label: "最高分", value: fmtInt(bestScore) },
-      { label: "最远航程", value: `${fmtInt(bestDist)}m` },
-      { label: "最高连击", value: `×${Math.max(1, bestCombo)}` },
-    ],
-    badge: bestDist >= 1300
-      ? { text: "三境巡航者", tone: "amber" }
-      : isCloud
-        ? { text: "云端已同步", tone: "sky" }
-        : undefined,
+    metrics,
+    badge: clearedSectors >= 5
+      ? { text: "五境制霸", tone: "amber" }
+      : totalBosses > 0
+        ? { text: `击沉 ${totalBosses} 首领`, tone: "emerald" }
+        : bestDist >= 1300
+          ? { text: "云端老鸟", tone: "amber" }
+          : isCloud
+            ? { text: "云端同步", tone: "sky" }
+            : undefined,
     lastPlayedAt: ts,
     sourceLabel: isCloud ? "云端存档" : "游客本地档",
-    resumeHint: `最佳 ${fmtInt(bestScore)} 分 · 最远 ${fmtInt(bestDist)}m · 累计穿环 ${fmtInt(totalRings)}`,
+    resumeHint: hasCombatStats
+      ? `最佳 ${fmtInt(bestScore)} 分 · 累计击毁 ${fmtInt(totalKills)} 架 · 已制霸 ${clearedSectors}/5 战区`
+      : `最佳 ${fmtInt(bestScore)} 分 · 最远 ${fmtInt(bestDist)}m`,
   }
 }
 
