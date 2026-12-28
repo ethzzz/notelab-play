@@ -3,6 +3,7 @@
 // 天然匹配 nginx Multi-Zones 前缀且自带内容哈希强缓存，无需改动 nginx 配置。
 
 import bastionCover from "./covers/bastion.jpg"
+import brassdropCover from "./covers/brassdrop.jpg"
 import dungeonCover from "./covers/dungeon.jpg"
 import lootCover from "./covers/loot.jpg"
 import skydriftCover from "./covers/skydrift.jpg"
@@ -14,6 +15,7 @@ import vsCover from "./covers/vs.jpg"
 
 export const GAME_COVERS: Record<string, string> = {
   bastion: bastionCover.src,
+  brassdrop: brassdropCover.src,
   dungeon: dungeonCover.src,
   loot: lootCover.src,
   skydrift: skydriftCover.src,

@@ -1,0 +1,326 @@
+/* 《黄铜落珠》实体木柜与拉丝黄铜工坊 UI 样式（作用域 .bd-*） */
+
+.bd-root {
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 3.35rem 0.65rem 0.75rem;
+  color: #f4ebd8;
+  background:
+    radial-gradient(64rem 42rem at 50% -6%, rgba(218, 166, 82, 0.16), transparent 62%),
+    radial-gradient(48rem 36rem at 12% 96%, rgba(114, 66, 32, 0.2), transparent 65%),
+    linear-gradient(165deg, #1b130e 0%, #140e0a 54%, #100b08 100%);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (min-width: 920px) {
+  .bd-root {
+    height: 100dvh;
+    overflow: hidden;
+    padding: 3.5rem 1.25rem 1rem;
+  }
+}
+
+.bd-layout {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 66rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+@media (min-width: 920px) {
+  .bd-layout {
+    flex-direction: row;
+    align-items: stretch;
+    justify-content: center;
+    gap: 1.25rem;
+  }
+}
+
+/* ==================== 实体木柜画布容器 ==================== */
+
+.bd-board-frame {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  max-width: 440px;
+  aspect-ratio: 560 / 760;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow:
+    0 24px 54px rgba(0, 0, 0, 0.65),
+    0 2px 0 rgba(244, 220, 157, 0.25) inset,
+    0 0 0 1px rgba(212, 162, 76, 0.34);
+  touch-action: none;
+}
+
+@media (min-width: 920px) {
+  .bd-board-frame {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
+    height: 100%;
+    max-height: calc(100dvh - 4.75rem);
+    border-radius: 18px;
+  }
+}
+
+.bd-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+/* ==================== 移动端顶部紧凑黄铜铭牌 ==================== */
+
+.bd-mobile-top {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  padding: 0.5rem 0.68rem;
+  border-radius: 12px;
+  border: 1px solid rgba(212, 162, 76, 0.34);
+  background: linear-gradient(180deg, rgba(56, 36, 22, 0.94), rgba(34, 21, 13, 0.96));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+@media (min-width: 920px) {
+  .bd-mobile-top {
+    display: none;
+  }
+}
+
+/* ==================== 移动端底部紧凑操作轨 ==================== */
+
+.bd-mobile-bar {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.58rem;
+  border-radius: 12px;
+  border: 1px solid rgba(212, 162, 76, 0.32);
+  background: linear-gradient(180deg, rgba(46, 29, 18, 0.96), rgba(28, 18, 11, 0.98));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+@media (min-width: 920px) {
+  .bd-mobile-bar {
+    display: none;
+  }
+}
+
+/* ==================== 桌面端右侧黄铜工坊控制台 ==================== */
+
+.bd-side-panel {
+  display: none;
+}
+
+@media (min-width: 920px) {
+  .bd-side-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.72rem;
+    width: 19.5rem;
+    flex-shrink: 0;
+    padding: 1rem 1.05rem;
+    border-radius: 16px;
+    border: 1px solid rgba(218, 174, 88, 0.38);
+    background:
+      linear-gradient(175deg, rgba(64, 41, 25, 0.94) 0%, rgba(36, 23, 14, 0.96) 100%);
+    box-shadow:
+      0 22px 48px rgba(0, 0, 0, 0.55),
+      0 1px 0 rgba(246, 223, 159, 0.25) inset;
+    overflow-y: auto;
+  }
+}
+
+/* ==================== 公共实体铭牌与控件 ==================== */
+
+.bd-plaque {
+  border-radius: 11px;
+  border: 1px solid rgba(212, 162, 76, 0.24);
+  background: rgba(16, 10, 6, 0.55);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45) inset;
+  padding: 0.68rem 0.78rem;
+}
+
+.bd-eyebrow {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #d9b56f;
+  text-transform: uppercase;
+}
+
+.bd-mono {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.bd-meter-track {
+  position: relative;
+  height: 10px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.58);
+  border: 1px solid rgba(212, 162, 76, 0.32);
+  overflow: hidden;
+}
+
+.bd-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b8832c 0%, #f0cd72 60%, #fef08a 100%);
+  box-shadow: 0 0 12px rgba(246, 211, 114, 0.55);
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bd-meter-fill-clear {
+  background: linear-gradient(90deg, #10b981 0%, #6ee7b7 60%, #fef08a 100%);
+}
+
+.bd-brass-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid #f7e3a8;
+  background: linear-gradient(180deg, #ecc973 0%, #c89135 55%, #9a691b 100%);
+  color: #1f1206;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.45),
+    0 1px 0 rgba(255, 250, 224, 0.72) inset;
+  transition: transform 0.1s ease, filter 0.15s ease;
+}
+
+.bd-brass-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.bd-brass-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.bd-brass-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.bd-wood-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  border-radius: 9px;
+  border: 1px solid rgba(218, 174, 88, 0.3);
+  background: rgba(255, 232, 182, 0.08);
+  color: #f3e4c3;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.bd-wood-btn:hover:not(:disabled) {
+  border-color: rgba(244, 212, 130, 0.58);
+  background: rgba(255, 232, 182, 0.15);
+}
+
+.bd-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(218, 174, 88, 0.28);
+  background: rgba(20, 12, 7, 0.55);
+  color: #e6c88a;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.bd-icon-btn:hover {
+  border-color: rgba(244, 212, 130, 0.65);
+  color: #fff6d9;
+  background: rgba(68, 44, 24, 0.85);
+}
+
+/* 弹珠槽内缩略实体球 */
+.bd-tray-marble {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 32% 30%, #fff4cf 0%, #d4a24c 55%, #5b3b0f 100%);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.bd-tray-marble-empty {
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(212, 162, 76, 0.2);
+  box-shadow: none;
+}
+
+/* 棋盘内浮层模态框（标题 / 改装台 / 暂停 / 结算） */
+.bd-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 1.1rem;
+  background: radial-gradient(circle at 50% 42%, rgba(28, 17, 10, 0.72), rgba(12, 8, 5, 0.88));
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.bd-sheet {
+  width: 100%;
+  max-width: 24rem;
+  max-height: 92%;
+  overflow-y: auto;
+  border-radius: 16px;
+  border: 1.5px solid rgba(226, 184, 96, 0.58);
+  background: linear-gradient(175deg, #3c2618 0%, #24160e 100%);
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.72),
+    0 1px 0 rgba(255, 236, 180, 0.28) inset;
+  padding: 1.25rem;
+  color: #f6ecda;
+}
+
+.bd-relic-card {
+  width: 100%;
+  text-align: left;
+  border-radius: 11px;
+  border: 1px solid rgba(218, 174, 88, 0.34);
+  background: rgba(16, 10, 6, 0.62);
+  padding: 0.72rem 0.85rem;
+  transition: transform 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.bd-relic-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(250, 214, 120, 0.78);
+  background: rgba(46, 30, 18, 0.88);
+}

@@ -25,6 +25,7 @@ const LS_LOOT_LOCAL = "c_game_loot"
 const LS_BASTION_LOCAL = "c_game_bastion"
 const LS_TACTICS_LOCAL = "c_game_tactics"
 const LS_SKYDRIFT_LOCAL = "c_game_skydrift"
+const LS_BRASSDROP_LOCAL = "c_game_brassdrop"
 const LS_DUNGEON_LOCAL = "c_dungeon_save_v1"
 
 const SPIRE_MAX_FLOOR = 16
@@ -411,6 +412,40 @@ function parseSkyDriftData(raw: any, updatedAtMs: number, isCloud: boolean): Gam
   }
 }
 
+function parseBrassDropData(raw: any, updatedAtMs: number, isCloud: boolean): GameProgress {
+  const obj = typeof raw === "string"
+    ? (() => { try { return JSON.parse(raw) } catch { return null } })()
+    : raw
+  if (!obj || typeof obj !== "object") {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  const runs = safeNum(obj.runs)
+  const wins = safeNum(obj.wins)
+  const bestScore = safeNum(obj.bestScore)
+  const bestDrop = safeNum(obj.bestDropScore)
+  const bestStage = safeNum(obj.bestStage)
+  const ts = Math.max(updatedAtMs, safeNum(obj.updatedAt))
+  if (runs <= 0 && bestScore <= 0 && bestStage <= 0) {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  return {
+    hasProgress: true,
+    metrics: [
+      { label: "最高分", value: fmtInt(bestScore) },
+      { label: "单球纪录", value: fmtInt(bestDrop) },
+      { label: "最高关数", value: `第 ${Math.max(1, bestStage)}/8 关` },
+    ],
+    badge: wins > 0
+      ? { text: `通关 ${wins} 次`, tone: "amber" }
+      : isCloud
+        ? { text: "云端同步", tone: "sky" }
+        : undefined,
+    lastPlayedAt: ts,
+    sourceLabel: isCloud ? "云端存档" : "游客本地档",
+    resumeHint: `最高总分 ${fmtInt(bestScore)} · 单球爆分 ${fmtInt(bestDrop)}`,
+  }
+}
+
 function parseDungeonData(
   raw: any,
   offlineSec: number,
@@ -569,6 +604,8 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.tactics = parseTacticsData(localTactics, 0, false)
     const localSky = readJson(LS_SKYDRIFT_LOCAL)
     progress.skydrift = parseSkyDriftData(localSky, 0, false)
+    const localBrass = readJson(LS_BRASSDROP_LOCAL)
+    progress.brassdrop = parseBrassDropData(localBrass, 0, false)
     const localDungeon = readJson(LS_DUNGEON_LOCAL)
     progress.dungeon = parseDungeonData(localDungeon, 0, 0, 0, false)
     progress.trpg = { hasProgress: false, metrics: [], lastPlayedAt: 0 }
@@ -599,9 +636,10 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
   const hasCloudBastion = savesMap.has("bastion")
   const hasCloudTactics = savesMap.has("tactics")
   const hasCloudSky = savesMap.has("skydrift")
+  const hasCloudBrass = savesMap.has("brassdrop")
   const hasCloudDungeon = savesMap.has("dungeon")
 
-  const [lootRes, bastionRes, tacticsRes, skyRes, dungeonRes] = await Promise.all([
+  const [lootRes, bastionRes, tacticsRes, skyRes, brassRes, dungeonRes] = await Promise.all([
     hasCloudLoot
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=loot").catch(() => null)
       : Promise.resolve(null),
@@ -613,6 +651,9 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
       : Promise.resolve(null),
     hasCloudSky
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=skydrift").catch(() => null)
+      : Promise.resolve(null),
+    hasCloudBrass
+      ? apiJson<{ data?: string | object }>("/api/c/game/save?game=brassdrop").catch(() => null)
       : Promise.resolve(null),
     hasCloudDungeon
       ? apiJson<{ data?: unknown; offlineSec?: number; lastSeenAt?: number; serverNow?: number }>("/api/c/dungeon/save").catch(() => null)
@@ -641,6 +682,12 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.skydrift = parseSkyDriftData(skyRes?.data, savesMap.get("skydrift") ?? 0, true)
   } else {
     progress.skydrift = parseSkyDriftData(readJson(LS_SKYDRIFT_LOCAL), 0, false)
+  }
+
+  if (hasCloudBrass) {
+    progress.brassdrop = parseBrassDropData(brassRes?.data, savesMap.get("brassdrop") ?? 0, true)
+  } else {
+    progress.brassdrop = parseBrassDropData(readJson(LS_BRASSDROP_LOCAL), 0, false)
   }
 
   if (hasCloudDungeon) {

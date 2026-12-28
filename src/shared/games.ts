@@ -53,6 +53,10 @@ export const GAMES: GameMeta[] = [
     code: "skydrift", name: "星海巡航", emoji: "🛸", tag: "3D 空战 · 五境首领",
     desc: "驾驭三架隐身翼艇穿梭五大空域，升级主炮、释放 EMP 星爆，迎战六类敌机与巨型战舰首领。",
   },
+  {
+    code: "brassdrop", name: "黄铜落珠", emoji: "🟡", tag: "物理弹珠 · 连锁肉鸽",
+    desc: "胡桃木与黄铜钉盘上的物理弹珠撞击，串联翡翠倍钉、发条分裂与琥珀爆裂，落入金杯返球爆分。",
+  },
 ]
 
 /** 游玩地址。⚠️ `/play/*` 由 apps/play 那个 Next 进程处理（Multi-Zones），跳转会整页导航 */

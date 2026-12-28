@@ -152,6 +152,17 @@ export const GAME_PROFILES: Record<string, GameLobbyProfile> = {
     accentDark: "#38bdf8",
     accentAlt: "#f97316",
   },
+  brassdrop: {
+    category: "strategy",
+    saveMode: "hybrid",
+    sessionHint: "4–10 分钟",
+    highlights: ["物理撞钉", "连锁爆裂", "遗物构筑"],
+    guide: "在胡桃木与拉丝黄铜制成的手工钉盘上投放弹珠，点亮全部黄铜核心钉或达成目标分即可过关。借翡翠倍钉叠加倍率、钴蓝齿轮触发双球分裂、琥珀火漆引爆连锁震波，落入底部移动金杯还能返还弹珠！过关进入工坊改装台选配遗物与特种球，闯过全部 8 关机关盘。",
+    controls: "拖动或移动指针瞄准，松手 / Space 投放弹珠；键盘 A/D 微调角度、Q 切换弹珠、P 暂停、M 静音。",
+    accent: "#b45309",
+    accentDark: "#f5c25c",
+    accentAlt: "#059669",
+  },
 }
 
 const FALLBACK_PROFILE: GameLobbyProfile = {
