@@ -44,7 +44,7 @@ import styles from "./GameLobby.module.css"
 type SortMode = "default" | "recent" | "fav"
 
 /** 默认橱窗推荐顺序（视觉层次互补、代表作优先） */
-const CURATED_SPOTLIGHT_ORDER = ["brassdrop", "skydrift", "spire", "tactics", "bastion"]
+const CURATED_SPOTLIGHT_ORDER = ["jadehand", "brassdrop", "skydrift", "spire", "tactics"]
 const HERO_RAIL_LIMIT = 5
 
 /** 判定未登录用户进入该游戏是否会被登录墙拦住 */

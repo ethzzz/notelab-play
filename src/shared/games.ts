@@ -57,6 +57,10 @@ export const GAMES: GameMeta[] = [
     code: "brassdrop", name: "黄铜落珠", emoji: "🟡", tag: "物理弹珠 · 连锁肉鸽",
     desc: "胡桃木与黄铜钉盘上的物理弹珠撞击，串联翡翠倍钉、发条分裂与琥珀爆裂，落入金杯返球爆分。",
   },
+  {
+    code: "jadehand", name: "翡翠牌局", emoji: "🃏", tag: "牌桌构筑 · 筹码爆分",
+    desc: "墨绿呢绒上的经典扑克肉鸽：凑牌型、叠珐琅徽章与蜡封印记，逐段引爆筹码倍率冲破六幕首领。",
+  },
 ]
 
 /** 游玩地址。⚠️ `/play/*` 由 apps/play 那个 Next 进程处理（Multi-Zones），跳转会整页导航 */

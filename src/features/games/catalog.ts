@@ -163,6 +163,17 @@ export const GAME_PROFILES: Record<string, GameLobbyProfile> = {
     accentDark: "#f5c25c",
     accentAlt: "#059669",
   },
+  jadehand: {
+    category: "strategy",
+    saveMode: "hybrid",
+    sessionHint: "6–15 分钟",
+    highlights: ["扑克牌型", "14 枚徽章", "蜡封印记"],
+    guide: "在墨绿羊毛呢绒俱乐部牌桌上选出 1–5 张扑克牌组成高牌至皇家同花顺。逐张牌、蜡封印记与最多 5 枚珐琅徽章会按顺序弹跳结算筹码 × 倍率！过盲注后进入俱乐部账房购买徽章、牌谱秘笈与蜡封印记，迎战 6 幕特色首领规则。",
+    controls: "点选最多 5 张手牌后点击「出牌」或「弃牌」；支持按点数/按花色排序，键盘 Space 出牌、D 弃牌、R 查看牌型谱、P 暂停、M 静音。",
+    accent: "#047857",
+    accentDark: "#34d399",
+    accentAlt: "#d97706",
+  },
 }
 
 const FALLBACK_PROFILE: GameLobbyProfile = {

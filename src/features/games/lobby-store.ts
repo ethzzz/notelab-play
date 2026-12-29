@@ -26,6 +26,7 @@ const LS_BASTION_LOCAL = "c_game_bastion"
 const LS_TACTICS_LOCAL = "c_game_tactics"
 const LS_SKYDRIFT_LOCAL = "c_game_skydrift"
 const LS_BRASSDROP_LOCAL = "c_game_brassdrop"
+const LS_JADEHAND_LOCAL = "c_game_jadehand"
 const LS_DUNGEON_LOCAL = "c_dungeon_save_v1"
 
 const SPIRE_MAX_FLOOR = 16
@@ -446,6 +447,40 @@ function parseBrassDropData(raw: any, updatedAtMs: number, isCloud: boolean): Ga
   }
 }
 
+function parseJadeHandData(raw: any, updatedAtMs: number, isCloud: boolean): GameProgress {
+  const obj = typeof raw === "string"
+    ? (() => { try { return JSON.parse(raw) } catch { return null } })()
+    : raw
+  if (!obj || typeof obj !== "object") {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  const runs = safeNum(obj.runs)
+  const wins = safeNum(obj.wins)
+  const bestScore = safeNum(obj.bestScore)
+  const bestHand = safeNum(obj.bestHandScore)
+  const bestAnte = safeNum(obj.bestAnte)
+  const ts = Math.max(updatedAtMs, safeNum(obj.updatedAt))
+  if (runs <= 0 && bestScore <= 0 && bestAnte <= 0) {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  return {
+    hasProgress: true,
+    metrics: [
+      { label: "最高总分", value: fmtInt(bestScore) },
+      { label: "最强一手", value: fmtInt(bestHand) },
+      { label: "最高幕次", value: `第 ${Math.max(1, bestAnte)}/6 幕` },
+    ],
+    badge: wins > 0
+      ? { text: `满贯 ${wins} 次`, tone: "emerald" }
+      : isCloud
+        ? { text: "云端同步", tone: "sky" }
+        : undefined,
+    lastPlayedAt: ts,
+    sourceLabel: isCloud ? "云端存档" : "游客本地档",
+    resumeHint: `最高总分 ${fmtInt(bestScore)} · 单手纪录 ${fmtInt(bestHand)}`,
+  }
+}
+
 function parseDungeonData(
   raw: any,
   offlineSec: number,
@@ -606,6 +641,8 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.skydrift = parseSkyDriftData(localSky, 0, false)
     const localBrass = readJson(LS_BRASSDROP_LOCAL)
     progress.brassdrop = parseBrassDropData(localBrass, 0, false)
+    const localJade = readJson(LS_JADEHAND_LOCAL)
+    progress.jadehand = parseJadeHandData(localJade, 0, false)
     const localDungeon = readJson(LS_DUNGEON_LOCAL)
     progress.dungeon = parseDungeonData(localDungeon, 0, 0, 0, false)
     progress.trpg = { hasProgress: false, metrics: [], lastPlayedAt: 0 }
@@ -637,9 +674,10 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
   const hasCloudTactics = savesMap.has("tactics")
   const hasCloudSky = savesMap.has("skydrift")
   const hasCloudBrass = savesMap.has("brassdrop")
+  const hasCloudJade = savesMap.has("jadehand")
   const hasCloudDungeon = savesMap.has("dungeon")
 
-  const [lootRes, bastionRes, tacticsRes, skyRes, brassRes, dungeonRes] = await Promise.all([
+  const [lootRes, bastionRes, tacticsRes, skyRes, brassRes, jadeRes, dungeonRes] = await Promise.all([
     hasCloudLoot
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=loot").catch(() => null)
       : Promise.resolve(null),
@@ -654,6 +692,9 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
       : Promise.resolve(null),
     hasCloudBrass
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=brassdrop").catch(() => null)
+      : Promise.resolve(null),
+    hasCloudJade
+      ? apiJson<{ data?: string | object }>("/api/c/game/save?game=jadehand").catch(() => null)
       : Promise.resolve(null),
     hasCloudDungeon
       ? apiJson<{ data?: unknown; offlineSec?: number; lastSeenAt?: number; serverNow?: number }>("/api/c/dungeon/save").catch(() => null)
@@ -688,6 +729,12 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.brassdrop = parseBrassDropData(brassRes?.data, savesMap.get("brassdrop") ?? 0, true)
   } else {
     progress.brassdrop = parseBrassDropData(readJson(LS_BRASSDROP_LOCAL), 0, false)
+  }
+
+  if (hasCloudJade) {
+    progress.jadehand = parseJadeHandData(jadeRes?.data, savesMap.get("jadehand") ?? 0, true)
+  } else {
+    progress.jadehand = parseJadeHandData(readJson(LS_JADEHAND_LOCAL), 0, false)
   }
 
   if (hasCloudDungeon) {
