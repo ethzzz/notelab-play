@@ -838,26 +838,26 @@ export default function JadeHandPage() {
 
         {/* ==================== 底部操控栏 ==================== */}
         <footer className="jh-controls">
-          <div className="flex items-center gap-3 text-xs">
-            <div className="flex flex-col leading-tight">
-              <span className="text-[10px] text-[#cbb082]">剩余出牌</span>
+          <div className="flex w-full items-center justify-between gap-4 text-xs sm:w-auto sm:justify-start">
+            <div className="flex items-baseline gap-1.5 sm:flex-col sm:gap-0 sm:leading-tight">
+              <span className="text-[10.5px] text-[#cbb082]">剩余出牌</span>
               <strong className="jh-mono text-sm font-black text-[#7dd3fc]">{handsLeft}</strong>
             </div>
-            <div className="flex flex-col leading-tight">
-              <span className="text-[10px] text-[#cbb082]">剩余弃牌</span>
+            <div className="flex items-baseline gap-1.5 sm:flex-col sm:gap-0 sm:leading-tight">
+              <span className="text-[10.5px] text-[#cbb082]">剩余弃牌</span>
               <strong className="jh-mono text-sm font-black text-[#fca5a5]">{discardsLeft}</strong>
             </div>
-            <div className="hidden flex-col leading-tight sm:flex">
-              <span className="text-[10px] text-[#cbb082]">牌库余牌</span>
+            <div className="flex items-baseline gap-1.5 sm:flex-col sm:gap-0 sm:leading-tight">
+              <span className="text-[10.5px] text-[#cbb082]">牌库余牌</span>
               <strong className="jh-mono text-sm font-black text-[#fef3c7]">{drawPile.length}</strong>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="grid w-full grid-cols-[auto_1fr_1.25fr] items-center gap-1.5 sm:flex sm:w-auto sm:gap-2">
             <button
               type="button"
               onClick={() => handleSort(sortMode === "rank" ? "suit" : "rank")}
-              className="jh-btn-wood"
+              className="jh-btn-wood !min-h-[42px] sm:!min-h-[36px]"
             >
               {sortMode === "rank" ? "按花色" : "按点数"}
             </button>

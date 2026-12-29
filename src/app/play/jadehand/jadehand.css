@@ -132,15 +132,23 @@
 .jh-charm-shelf {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
+  justify-content: flex-start;
+  gap: 0.42rem;
   min-height: 58px;
-  padding: 0.38rem 0.55rem;
+  padding: 0.38rem 0.65rem;
   border-radius: 12px;
   border: 1px dashed rgba(226, 184, 96, 0.28);
   background: rgba(5, 22, 16, 0.38);
   overflow-x: auto;
   scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 768px) {
+  .jh-charm-shelf {
+    justify-content: center;
+    gap: 0.5rem;
+  }
 }
 
 .jh-charm-shelf::-webkit-scrollbar {
@@ -566,14 +574,21 @@
 
 .jh-controls {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.55rem;
-  padding: 0.5rem 0.65rem;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.55rem 0.65rem;
   border-radius: 12px;
   border: 1px solid rgba(226, 184, 96, 0.28);
   background: linear-gradient(180deg, rgba(36, 23, 14, 0.9), rgba(22, 14, 9, 0.94));
+}
+
+@media (min-width: 640px) {
+  .jh-controls {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.5rem 0.72rem;
+  }
 }
 
 .jh-btn-play {
