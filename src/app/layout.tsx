@@ -6,8 +6,8 @@ import { THEME_INIT_SCRIPT } from "@shared/theme"
 import "./globals.css"
 
 export const metadata: Metadata = {
-  title: { default: "NoteLab 游戏中心", template: "%s · NoteLab 游戏中心" },
-  description: "NoteLab 独立游戏站 · 爬塔 / 摸金行动 / 星港防线 / 星棋弈阵 / 地牢领主 / TRPG / 弹幕 / 幸存者",
+  title: { default: "Haolo Space 游戏中心", template: "%s · Haolo Space 游戏中心" },
+  description: "Haolo Space 独立游戏站 · 爬塔 / 摸金行动 / 星港防线 / 星棋弈阵 / 地牢领主 / TRPG / 弹幕 / 幸存者",
 }
 
 export const viewport: Viewport = {
