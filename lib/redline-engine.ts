@@ -295,7 +295,9 @@ export class RedlineEngine {
     })
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.06
+    this.renderer.toneMappingExposure = 0.94
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
     this.scene = new THREE.Scene()
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.08, 190)
@@ -652,11 +654,21 @@ export class RedlineEngine {
     })
     this.arenaGroup.add(new THREE.Mesh(skyGeo, skyMat))
 
-    // 光照（建筑日光 + 柔和天光反射）
-    const hemi = new THREE.HemisphereLight(isDark ? 0x64748b : 0xf1f5f9, isDark ? 0x1e1b24 : 0x64748b, isDark ? 0.85 : 1.05)
+    // 光照（方向性日光阴影 + 层次清晰的建筑明暗比）
+    const hemi = new THREE.HemisphereLight(isDark ? 0x64748b : 0xdbeafe, isDark ? 0x16141c : 0x475569, isDark ? 0.65 : 0.62)
     this.arenaGroup.add(hemi)
-    const sun = new THREE.DirectionalLight(m.sunColor, isDark ? 1.45 : 1.85)
+    const sun = new THREE.DirectionalLight(m.sunColor, isDark ? 1.35 : 1.55)
     sun.position.set(m.sunPos[0], m.sunPos[1], m.sunPos[2])
+    sun.castShadow = true
+    sun.shadow.mapSize.set(1024, 1024)
+    sun.shadow.camera.near = 2
+    sun.shadow.camera.far = 95
+    const sExt = Math.max(m.halfW, m.halfD) + 6
+    sun.shadow.camera.left = -sExt
+    sun.shadow.camera.right = sExt
+    sun.shadow.camera.top = sExt
+    sun.shadow.camera.bottom = -sExt
+    sun.shadow.bias = -0.0008
     this.arenaGroup.add(sun)
 
     // 主地板（混凝土板块铺装 + 红色战术中轴引导线）
@@ -665,11 +677,12 @@ export class RedlineEngine {
     floorTex.repeat.set(Math.round(m.halfW * 0.65), Math.round(m.halfD * 0.65))
     const floorMat = new THREE.MeshStandardMaterial({
       map: floorTex,
-      roughness: isDark ? 0.52 : 0.62,
-      metalness: 0.14,
+      roughness: isDark ? 0.56 : 0.68,
+      metalness: 0.12,
     })
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(m.halfW * 2, m.halfD * 2), floorMat)
     floor.rotation.x = -Math.PI / 2
+    floor.receiveShadow = true
     this.arenaGroup.add(floor)
 
     // 地面红色引导标线（Mirror's Edge 标志视觉锚点）
@@ -717,11 +730,12 @@ export class RedlineEngine {
       this.arenaGroup.add(t)
     }
 
-    // 高空横梁（营造采光天窗层次感）
+    // 高空横梁（投射真实日光条纹阴影）
     const beamMat = new THREE.MeshStandardMaterial({ color: isDark ? 0x2a2f3a : 0x3b4452, roughness: 0.45, metalness: 0.65 })
     for (let bz = -m.halfD + 6; bz <= m.halfD - 6; bz += 10) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.45, 0.6), beamMat)
       beam.position.set(0, m.wallH - 0.25, bz)
+      beam.castShadow = true
       this.arenaGroup.add(beam)
     }
 
@@ -737,6 +751,8 @@ export class RedlineEngine {
     for (const b of m.blocks) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), matMap[b.material])
       mesh.position.set(b.x, b.y + b.h / 2, b.z)
+      mesh.castShadow = true
+      mesh.receiveShadow = true
       this.arenaGroup.add(mesh)
 
       // 柱体加一圈鲜红辨识环，强化空间纵深
@@ -873,13 +889,16 @@ export class RedlineEngine {
     const legGeo = new THREE.BoxGeometry(0.22 * scale, 0.72 * scale, 0.24 * scale)
     const legL = new THREE.Mesh(legGeo, armorMat)
     legL.position.set(-0.18 * scale, 0.36 * scale, 0)
+    legL.castShadow = true
     const legR = new THREE.Mesh(legGeo, armorMat)
     legR.position.set(0.18 * scale, 0.36 * scale, 0)
+    legR.castShadow = true
     g.add(legL, legR)
 
     // 躯干护甲 + 发光核心
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68 * scale, 0.82 * scale, 0.42 * scale), kind === "striker" ? whiteMat : armorMat)
     torso.position.set(0, 1.12 * scale, 0)
+    torso.castShadow = true
     g.add(torso)
 
     const chestCore = new THREE.Mesh(new THREE.BoxGeometry(0.32 * scale, 0.2 * scale, 0.46 * scale), accentMat)
