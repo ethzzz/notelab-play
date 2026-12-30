@@ -27,6 +27,7 @@ const LS_TACTICS_LOCAL = "c_game_tactics"
 const LS_SKYDRIFT_LOCAL = "c_game_skydrift"
 const LS_BRASSDROP_LOCAL = "c_game_brassdrop"
 const LS_JADEHAND_LOCAL = "c_game_jadehand"
+const LS_REDLINE_LOCAL = "c_game_redline"
 const LS_DUNGEON_LOCAL = "c_dungeon_save_v1"
 
 const SPIRE_MAX_FLOOR = 16
@@ -481,6 +482,41 @@ function parseJadeHandData(raw: any, updatedAtMs: number, isCloud: boolean): Gam
   }
 }
 
+function parseRedlineData(raw: any, updatedAtMs: number, isCloud: boolean): GameProgress {
+  const obj = typeof raw === "string"
+    ? (() => { try { return JSON.parse(raw) } catch { return null } })()
+    : raw
+  if (!obj || typeof obj !== "object") {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  const runs = safeNum(obj.runs)
+  const bestScore = safeNum(obj.bestScore)
+  const totalKills = safeNum(obj.totalKills)
+  const clearedCount = Array.isArray(obj.clearedMaps) ? obj.clearedMaps.length : 0
+  const ts = Math.max(updatedAtMs, safeNum(obj.updatedAt))
+  if (runs <= 0 && bestScore <= 0 && totalKills <= 0) {
+    return { hasProgress: false, metrics: [], lastPlayedAt: 0 }
+  }
+  return {
+    hasProgress: true,
+    metrics: [
+      { label: "最高战绩", value: fmtInt(bestScore) },
+      { label: "累计击毁", value: fmtInt(totalKills) },
+      { label: "制霸战区", value: `${clearedCount}/3` },
+    ],
+    badge: clearedCount >= 3
+      ? { text: "全图制霸", tone: "amber" }
+      : clearedCount > 0
+        ? { text: `已制霸 ${clearedCount}/3`, tone: "emerald" }
+        : isCloud
+          ? { text: "云端同步", tone: "sky" }
+          : undefined,
+    lastPlayedAt: ts,
+    sourceLabel: isCloud ? "云端存档" : "游客本地档",
+    resumeHint: `最高战绩 ${fmtInt(bestScore)} · 累计击毁 ${fmtInt(totalKills)} 敌`,
+  }
+}
+
 function parseDungeonData(
   raw: any,
   offlineSec: number,
@@ -643,6 +679,8 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.brassdrop = parseBrassDropData(localBrass, 0, false)
     const localJade = readJson(LS_JADEHAND_LOCAL)
     progress.jadehand = parseJadeHandData(localJade, 0, false)
+    const localRedline = readJson(LS_REDLINE_LOCAL)
+    progress.redline = parseRedlineData(localRedline, 0, false)
     const localDungeon = readJson(LS_DUNGEON_LOCAL)
     progress.dungeon = parseDungeonData(localDungeon, 0, 0, 0, false)
     progress.trpg = { hasProgress: false, metrics: [], lastPlayedAt: 0 }
@@ -675,9 +713,10 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
   const hasCloudSky = savesMap.has("skydrift")
   const hasCloudBrass = savesMap.has("brassdrop")
   const hasCloudJade = savesMap.has("jadehand")
+  const hasCloudRedline = savesMap.has("redline")
   const hasCloudDungeon = savesMap.has("dungeon")
 
-  const [lootRes, bastionRes, tacticsRes, skyRes, brassRes, jadeRes, dungeonRes] = await Promise.all([
+  const [lootRes, bastionRes, tacticsRes, skyRes, brassRes, jadeRes, redlineRes, dungeonRes] = await Promise.all([
     hasCloudLoot
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=loot").catch(() => null)
       : Promise.resolve(null),
@@ -695,6 +734,9 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
       : Promise.resolve(null),
     hasCloudJade
       ? apiJson<{ data?: string | object }>("/api/c/game/save?game=jadehand").catch(() => null)
+      : Promise.resolve(null),
+    hasCloudRedline
+      ? apiJson<{ data?: string | object }>("/api/c/game/save?game=redline").catch(() => null)
       : Promise.resolve(null),
     hasCloudDungeon
       ? apiJson<{ data?: unknown; offlineSec?: number; lastSeenAt?: number; serverNow?: number }>("/api/c/dungeon/save").catch(() => null)
@@ -735,6 +777,12 @@ export async function loadLobbyRuntime(user: CUser | null): Promise<LobbyRuntime
     progress.jadehand = parseJadeHandData(jadeRes?.data, savesMap.get("jadehand") ?? 0, true)
   } else {
     progress.jadehand = parseJadeHandData(readJson(LS_JADEHAND_LOCAL), 0, false)
+  }
+
+  if (hasCloudRedline) {
+    progress.redline = parseRedlineData(redlineRes?.data, savesMap.get("redline") ?? 0, true)
+  } else {
+    progress.redline = parseRedlineData(readJson(LS_REDLINE_LOCAL), 0, false)
   }
 
   if (hasCloudDungeon) {

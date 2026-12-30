@@ -61,6 +61,10 @@ export const GAMES: GameMeta[] = [
     code: "jadehand", name: "翡翠牌局", emoji: "🃏", tag: "牌桌构筑 · 筹码爆分",
     desc: "墨绿呢绒上的经典扑克肉鸽：凑牌型、叠珐琅徽章与蜡封印记，逐段引爆筹码倍率冲破六幕首领。",
   },
+  {
+    code: "redline", name: "赤线突击", emoji: "🎯", tag: "3D 单机 FPS · 战术射击",
+    desc: "日光清水混凝土立体竞技场第一人称射击：三把 3D 战术枪械、真爆头暴击、滑铲闪避与子弹时间清剿。",
+  },
 ]
 
 /** 游玩地址。⚠️ `/play/*` 由 apps/play 那个 Next 进程处理（Multi-Zones），跳转会整页导航 */

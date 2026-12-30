@@ -7,6 +7,7 @@ import brassdropCover from "./covers/brassdrop.jpg"
 import dungeonCover from "./covers/dungeon.jpg"
 import jadehandCover from "./covers/jadehand.jpg"
 import lootCover from "./covers/loot.jpg"
+import redlineCover from "./covers/redline.jpg"
 import skydriftCover from "./covers/skydrift.jpg"
 import spireCover from "./covers/spire.jpg"
 import tacticsCover from "./covers/tactics.jpg"
@@ -20,6 +21,7 @@ export const GAME_COVERS: Record<string, string> = {
   dungeon: dungeonCover.src,
   jadehand: jadehandCover.src,
   loot: lootCover.src,
+  redline: redlineCover.src,
   skydrift: skydriftCover.src,
   spire: spireCover.src,
   tactics: tacticsCover.src,
