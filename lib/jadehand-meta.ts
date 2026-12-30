@@ -1,4 +1,4 @@
-// 《翡翠牌局》14 枚珐琅牌桌徽章、牌型基础值/升级卷轴、6 幕盲注表与账房抽选逻辑
+// 《翡翠牌局》20 枚珐琅牌桌徽章、牌型基础值/升级卷轴、6 幕主线 + 无尽加赛盲注表与账房抽选
 
 import type {
   BlindDef,
@@ -87,7 +87,7 @@ export const CHARM_DEFS: Record<CharmId, CharmDef> = {
     id: "brass_bell",
     name: "黄铜摇铃",
     short: "+18 筹码",
-    desc: "每次出牌计分末尾固定 +18 筹码。",
+    desc: "每次出牌计分固定 +18 筹码。",
     rarity: "common",
     cost: 4,
     accent: "#d4a24c",
@@ -223,6 +223,66 @@ export const CHARM_DEFS: Record<CharmId, CharmDef> = {
     accent: "#ea580c",
     icon: "wax",
   },
+  gilt_ledger: {
+    id: "gilt_ledger",
+    name: "鎏金账簿",
+    short: "每$5 +15 筹",
+    desc: "账房存款每满 $5，每次出牌额外 +15 筹码（滚雪球经济流）。",
+    rarity: "uncommon",
+    cost: 6,
+    accent: "#a16207",
+    icon: "ledger",
+  },
+  growing_vine: {
+    id: "growing_vine",
+    name: "翡翠藤蔓",
+    short: "顺/花成长 +倍",
+    desc: "每次打出顺子、同花或同花顺，本徽章永久 +2 倍率并立即计分。",
+    rarity: "rare",
+    cost: 8,
+    accent: "#047857",
+    icon: "vine",
+  },
+  steel_anvil: {
+    id: "steel_anvil",
+    name: "精钢砧台",
+    short: "弃牌成长 +筹",
+    desc: "每次执行弃牌时本徽章永久 +12 筹码，每次出牌全部兑现。",
+    rarity: "uncommon",
+    cost: 6,
+    accent: "#334155",
+    icon: "anvil",
+  },
+  ace_monocle: {
+    id: "ace_monocle",
+    name: "单眼镜片",
+    short: "A +35筹+4倍",
+    desc: "每张计分的 A 额外 +35 筹码与 +4 倍率。",
+    rarity: "uncommon",
+    cost: 7,
+    accent: "#0f766e",
+    icon: "eye",
+  },
+  club_crown: {
+    id: "club_crown",
+    name: "黑金王冠",
+    short: "留手K/Q ×1.25",
+    desc: "结算时手牌中每留存 1 张 K 或 Q，总倍率额外 ×1.25。",
+    rarity: "rare",
+    cost: 9,
+    accent: "#7c2d12",
+    icon: "crown",
+  },
+  echo_pocket: {
+    id: "echo_pocket",
+    name: "怀表回响",
+    short: "首牌重触发",
+    desc: "本手第 1 张计分牌完整再触发一次牌面、印记与单牌徽章效果。",
+    rarity: "rare",
+    cost: 9,
+    accent: "#4f46e5",
+    icon: "watch",
+  },
 }
 
 export const ALL_CHARM_IDS: CharmId[] = Object.keys(CHARM_DEFS) as CharmId[]
@@ -236,12 +296,18 @@ const BOSS_CYCLE: Array<{ name: string; rule: BossRuleId; hint: string }> = [
   { name: "翡翠庄家", rule: "grand_house", hint: "终幕高注局 · 弃牌次数 -1" },
 ]
 
-/** 6 幕 × 3 盲注 = 18 场牌局目标曲线（温和起步 → 中段爽感爆发 → 终幕构筑考验） */
+export const TOTAL_ANTES = 6
+
+/** 6 幕主线 + 无尽加赛（7 幕起指数跃升） */
 const ANTE_BASE_TARGETS = [280, 720, 1650, 3400, 6800, 12500]
 
 export function getBlindDef(ante: number, stage: 0 | 1 | 2): BlindDef {
-  const safeAnte = Math.max(1, Math.min(6, ante))
-  const base = ANTE_BASE_TARGETS[safeAnte - 1]
+  const safeAnte = Math.max(1, ante)
+  const endless = safeAnte > TOTAL_ANTES
+  const base = endless
+    ? Math.round(ANTE_BASE_TARGETS[TOTAL_ANTES - 1] * Math.pow(2.15, safeAnte - TOTAL_ANTES))
+    : ANTE_BASE_TARGETS[safeAnte - 1]
+
   if (stage === 0) {
     return {
       ante: safeAnte,
@@ -249,8 +315,9 @@ export function getBlindDef(ante: number, stage: 0 | 1 | 2): BlindDef {
       kind: "small",
       name: "小盲注",
       target: Math.round(base * 1.0),
-      reward: 3 + safeAnte,
+      reward: 3 + Math.min(8, safeAnte),
       bossRule: "none",
+      endless,
     }
   }
   if (stage === 1) {
@@ -260,24 +327,38 @@ export function getBlindDef(ante: number, stage: 0 | 1 | 2): BlindDef {
       kind: "big",
       name: "大盲注",
       target: Math.round(base * 1.55),
-      reward: 4 + safeAnte,
+      reward: 4 + Math.min(8, safeAnte),
       bossRule: "none",
+      endless,
     }
   }
-  const boss = BOSS_CYCLE[safeAnte - 1]
+  const boss = BOSS_CYCLE[(safeAnte - 1) % BOSS_CYCLE.length]
   return {
     ante: safeAnte,
     stage: 2,
     kind: "boss",
     name: boss.name,
     target: Math.round(base * 2.25),
-    reward: 6 + safeAnte,
+    reward: 6 + Math.min(10, safeAnte),
     bossRule: boss.rule,
     bossHint: boss.hint,
+    endless,
   }
 }
 
-export const TOTAL_ANTES = 6
+export function getNextBlindCoords(ante: number, stage: 0 | 1 | 2): { ante: number; stage: 0 | 1 | 2 } {
+  if (stage === 0) return { ante, stage: 1 }
+  if (stage === 1) return { ante, stage: 2 }
+  return { ante: ante + 1, stage: 0 }
+}
+
+export function charmLiveSubLabel(ch: CharmInstance, money: number): string {
+  const def = CHARM_DEFS[ch.id]
+  if (ch.id === "growing_vine") return `当前 +${ch.stacks ?? 0} 倍`
+  if (ch.id === "steel_anvil") return `当前 +${ch.stacks ?? 0} 筹`
+  if (ch.id === "gilt_ledger") return `当前 +${Math.floor(money / 5) * 15} 筹`
+  return def.short
+}
 
 export function createStandardDeck(): PlayingCard[] {
   const suits: Suit[] = ["S", "H", "D", "C"]
@@ -328,7 +409,7 @@ export function charmSellValue(id: CharmId): number {
 
 let shopUid = 1
 
-/** 生成俱乐部账房货架（2 枚徽章 + 2 份牌谱卷轴 + 1 枚印记蜡封） */
+/** 生成俱乐部账房货架（2 枚徽章 + 2 份牌谱卷轴 + 1 枚定向蜡封 + 1 把牌库修剪剪刀） */
 export function rollClubShop(ownedCharms: CharmInstance[]): ShopItem[] {
   const items: ShopItem[] = []
   const ownedIds = new Set(ownedCharms.map((c) => c.id))
@@ -351,7 +432,6 @@ export function rollClubShop(ownedCharms: CharmInstance[]): ShopItem[] {
     })
   }
 
-  // 偏常用且高爽感的牌谱卷轴池
   const manualPool = shuffleCards<HandTypeId>([
     "pair", "two_pair", "three_kind", "straight", "flush", "full_house", "four_kind", "high_card",
   ])
@@ -371,7 +451,7 @@ export function rollClubShop(ownedCharms: CharmInstance[]): ShopItem[] {
     })
   }
 
-  // 印记蜡封：随机强化牌库里 1~2 张素面牌
+  // 定向蜡封：购入后从 5 张抽样牌中亲手挑选 1 张盖章
   const waxList = shuffleCards<CardEnhancement>(["foil", "ruby", "jade", "gold"])
   const wax = waxList[0]
   const wm = ENHANCEMENT_META[wax]
@@ -379,18 +459,31 @@ export function rollClubShop(ownedCharms: CharmInstance[]): ShopItem[] {
     uid: `sh_${shopUid++}`,
     kind: "wax",
     title: `${wm.name}蜡封`,
-    badge: `牌面印记`,
-    desc: wax === "jade"
-      ? "为牌组中 1 张素面牌盖章「翠玉章」（计分 ×1.5）"
-      : wax === "gold"
-        ? "为牌组中 2 张素面牌盖章「金库印」（留手结算 +$3）"
-        : wax === "ruby"
-          ? "为牌组中 2 张素面牌盖章「绯釉面」（计分 +6 倍率）"
-          : "为牌组中 2 张素面牌盖章「鎏金边」（计分 +50 筹码）",
+    badge: `定向印记 · ${wm.short}`,
+    desc:
+      wax === "jade"
+        ? "从抽样牌中亲手挑 1 张盖「翠玉章」（计分 ×1.5）"
+        : wax === "gold"
+          ? "从抽样牌中亲手挑 1 张盖「金库印」（留手 +$3）"
+          : wax === "ruby"
+            ? "从抽样牌中亲手挑 1 张盖「绯釉面」（计分 +6 倍）"
+            : "从抽样牌中亲手挑 1 张盖「鎏金边」（计分 +50 筹）",
     cost: wax === "jade" ? 5 : 4,
     accent: wm.color,
     purchased: false,
     enhancement: wax,
+  })
+
+  // 牌库修剪：永久删掉 1 张碍事低牌，提高同花/对子/顺子成型率
+  items.push({
+    uid: `sh_${shopUid++}`,
+    kind: "trim",
+    title: "黄铜裁牌剪",
+    badge: "精简牌库",
+    desc: "从抽样 5 张牌中永久移出 1 张牌，让核心花色与大牌更易上手。",
+    cost: 4,
+    accent: "#b91c1c",
+    purchased: false,
   })
 
   return items

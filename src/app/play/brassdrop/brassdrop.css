@@ -48,9 +48,9 @@
 
 .bd-board-frame {
   position: relative;
-  flex: 1;
+  flex: 0 0 auto;
   width: 100%;
-  max-width: 440px;
+  max-width: min(440px, calc((100dvh - 14.2rem) * 560 / 760));
   aspect-ratio: 560 / 760;
   border-radius: 16px;
   overflow: hidden;

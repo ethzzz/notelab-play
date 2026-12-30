@@ -8,8 +8,11 @@ import Link from "next/link"
 import {
   ArrowLeft,
   Coins,
+  FastForward,
   Pause,
   Play,
+  PlusCircle,
+  RefreshCw,
   Repeat2,
   RotateCcw,
   Sparkles,
@@ -73,6 +76,8 @@ export default function BrassDropPage() {
   const saveRef = useRef<BrassDropSave>(blankBrassSave())
   const [hud, setHud] = useState<HudSnapshot>(INIT_HUD)
   const [shopOptions, setShopOptions] = useState<ShopOption[]>([])
+  const [fastMode, setFastMode] = useState(false)
+  const [shopMsg, setShopMsg] = useState("")
   const relicsRef = useRef<HudSnapshot["relics"]>([])
   const stageIdxRef = useRef(1)
 
@@ -153,11 +158,32 @@ export default function BrassDropPage() {
   }, [])
 
   const handlePickShop = useCallback((opt: ShopOption) => {
+    setShopMsg("")
     engineRef.current?.applyShopChoice(opt)
   }, [])
 
   const handleSkipShop = useCallback(() => {
+    setShopMsg("")
     engineRef.current?.skipShop()
+  }, [])
+
+  const handleRerollShop = useCallback(() => {
+    if (!engineRef.current?.spendCoins(20)) return
+    setShopOptions(rollShopOptions(relicsRef.current, stageIdxRef.current))
+    setShopMsg("已耗 20 金币更换一批工坊选项")
+  }, [])
+
+  const handleBuyCoinBall = useCallback(() => {
+    if (!engineRef.current?.buyExtraBallWithCoins(35)) return
+    setShopMsg("已购入永久弹珠 +1，下关生效！")
+  }, [])
+
+  const toggleFast = useCallback(() => {
+    setFastMode((prev) => {
+      const next = !prev
+      engineRef.current?.setFastForward(next)
+      return next
+    })
   }, [])
 
   const handlePointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -198,6 +224,15 @@ export default function BrassDropPage() {
                 <Coins size={11} />
                 {hud.coins}
               </span>
+              <button
+                type="button"
+                aria-pressed={fastMode}
+                aria-label="切换落珠倍速"
+                onClick={toggleFast}
+                className={`bd-icon-btn !h-7 !w-8 text-[10px] font-bold ${fastMode ? "!border-[#fde047] !text-[#fef08a]" : ""}`}
+              >
+                {fastMode ? "2×" : "1×"}
+              </button>
               <button
                 type="button"
                 aria-label={hud.muted ? "取消静音" : "静音"}
@@ -311,16 +346,21 @@ export default function BrassDropPage() {
                 <div className="flex items-center justify-between">
                   <span className="bd-eyebrow">第 {hud.stageIndex} 关达成</span>
                   <span className="bd-mono inline-flex items-center gap-1 text-xs font-bold text-[#fde68a]">
-                    <Coins size={13} /> +{hud.stageRewardCoins}
+                    <Coins size={13} /> {hud.coins}（+{hud.stageRewardCoins}）
                   </span>
                 </div>
                 <h2 className="mt-1 text-xl font-black text-[#fef3c7]">工坊改装台</h2>
                 <p className="mt-0.5 text-[11.5px] text-[#d9c39b]">
                   {hud.clearBonusScore > 0 ? `核心全清 +${hud.clearBonusScore} · ` : ""}
-                  余珠折算 +{hud.leftoverBallBonus} 分，选一项带入下一关：
+                  余珠折算 +{hud.leftoverBallBonus} 分，免费选一项带入下一关：
                 </p>
+                {shopMsg && (
+                  <div className="mt-2 rounded-lg border border-emerald-400/35 bg-emerald-950/55 px-2.5 py-1 text-[11px] text-emerald-200">
+                    {shopMsg}
+                  </div>
+                )}
 
-                <div className="mt-3.5 flex flex-col gap-2.5">
+                <div className="mt-3 flex flex-col gap-2">
                   {shopOptions.map((opt) => (
                     <button
                       key={opt.id}
@@ -346,8 +386,30 @@ export default function BrassDropPage() {
                   ))}
                 </div>
 
-                <button type="button" onClick={handleSkipShop} className="bd-wood-btn mt-3 w-full py-2">
-                  跳过改装 · 换取 +25 金币
+                {/* 金币消费扩展区 */}
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={hud.coins < 20}
+                    onClick={handleRerollShop}
+                    className="bd-wood-btn py-2 text-[11px] disabled:opacity-40"
+                  >
+                    <RefreshCw size={12} />
+                    换一批（20金）
+                  </button>
+                  <button
+                    type="button"
+                    disabled={hud.coins < 35}
+                    onClick={handleBuyCoinBall}
+                    className="bd-wood-btn py-2 text-[11px] disabled:opacity-40"
+                  >
+                    <PlusCircle size={12} />
+                    加铜珠（35金）
+                  </button>
+                </div>
+
+                <button type="button" onClick={handleSkipShop} className="bd-wood-btn mt-2 w-full py-2">
+                  跳过免费改装 · 换取 +25 金币
                 </button>
               </div>
             </div>
@@ -491,6 +553,15 @@ export default function BrassDropPage() {
                 </p>
               </div>
               <div className="flex shrink-0 gap-1.5">
+                <button
+                  type="button"
+                  aria-pressed={fastMode}
+                  title={fastMode ? "当前 2× 落珠倍速" : "切换 2× 落珠倍速"}
+                  onClick={toggleFast}
+                  className={`bd-icon-btn text-[11px] font-bold ${fastMode ? "!border-[#fde047] !text-[#fef08a]" : ""}`}
+                >
+                  <FastForward size={13} />
+                </button>
                 <button
                   type="button"
                   aria-label={hud.muted ? "取消静音" : "静音"}

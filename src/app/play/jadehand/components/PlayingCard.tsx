@@ -68,6 +68,7 @@ export function PlayingCardView({
   card,
   selected = false,
   scoring = false,
+  willScore = false,
   activePop,
   debuffed = false,
   dimmed = false,
@@ -77,6 +78,8 @@ export function PlayingCardView({
   card: CardData
   selected?: boolean
   scoring?: boolean
+  /** 选牌预览时标识该牌属于当前牌型的有效计分牌 */
+  willScore?: boolean
   activePop?: { label: string; tone: "chip" | "mult" | "xmult" | "gold" | "warn" } | null
   debuffed?: boolean
   dimmed?: boolean
@@ -104,6 +107,7 @@ export function PlayingCardView({
     isRed ? "jh-card-red" : "jh-card-black",
     finishClass,
     selected ? "jh-card-selected" : "",
+    willScore ? "jh-card-willscore" : "",
     scoring ? "jh-card-scoring" : "",
     debuffed ? "jh-card-debuffed" : "",
     dimmed ? "jh-card-dimmed" : "",
@@ -154,6 +158,11 @@ export function PlayingCardView({
         <span className="jh-rank">{label}</span>
         <SuitGlyph suit={card.suit} size={compact ? 10 : 11} />
       </span>
+
+      {/* 选牌时有效计分牌微标 */}
+      {willScore && !compact && enh === "none" && (
+        <span className="jh-score-pip" aria-hidden />
+      )}
 
       {/* 蜡封印记底签 */}
       {enh !== "none" && !compact && (

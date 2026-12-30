@@ -148,6 +148,7 @@ export class BrassDropEngine {
   private slowMoTimer = 0
   private shake = 0
   private feverTriggered = false
+  private fastForward = false
 
   // 瞄准与移动金杯
   private aimRad = Math.PI / 2 // 默认垂直向下
@@ -199,6 +200,29 @@ export class BrassDropEngine {
   toggleMute(): void {
     brassAudio.setMuted(!brassAudio.muted)
     this.emitHud(true)
+  }
+
+  setFastForward(v: boolean): void {
+    this.fastForward = v
+  }
+
+  spendCoins(cost: number): boolean {
+    if (this.coins < cost) return false
+    brassAudio.unlock()
+    brassAudio.playSelect()
+    this.coins -= cost
+    this.emitHud(true)
+    return true
+  }
+
+  buyExtraBallWithCoins(cost: number): boolean {
+    if (this.coins < cost) return false
+    brassAudio.unlock()
+    brassAudio.playSelect()
+    this.coins -= cost
+    this.bonusBallsPerStage += 1
+    this.emitHud(true)
+    return true
   }
 
   resize(): void {
@@ -529,7 +553,8 @@ export class BrassDropEngine {
       return
     }
 
-    const timeScale = this.slowMoTimer > 0 ? 0.38 : 1.0
+    const fastScale = this.fastForward && (this.phase === "dropping" || this.phase === "tally") ? 1.85 : 1.0
+    const timeScale = this.slowMoTimer > 0 ? 0.38 : fastScale
     if (this.slowMoTimer > 0) this.slowMoTimer = Math.max(0, this.slowMoTimer - dt)
     const simDt = dt * timeScale
     this.time += simDt
@@ -552,13 +577,14 @@ export class BrassDropEngine {
     if (this.phase === "dropping") {
       this.accum += simDt
       let steps = 0
-      while (this.accum >= FIXED_DT && steps < 8) {
+      const maxSteps = this.fastForward ? 15 : 8
+      while (this.accum >= FIXED_DT && steps < maxSteps) {
         this.stepPhysics(FIXED_DT)
         this.accum -= FIXED_DT
         steps += 1
       }
     } else if (this.phase === "tally") {
-      this.updateTally(dt)
+      this.updateTally(dt * (this.fastForward ? 1.7 : 1.0))
     }
 
     this.updateVisualFx(dt)
@@ -1506,14 +1532,18 @@ export class BrassDropEngine {
       }
 
       if (i % 3 === 0) {
-        const alpha = (1 - i / 66) * 0.85
-        ctx.fillStyle = `rgba(255, 240, 195, ${alpha.toFixed(2)})`
+        const alpha = (1 - i / 66) * 0.92
+        const rad = i % 6 === 0 ? 3.5 : 2.3
         ctx.beginPath()
-        ctx.arc(x, y, i % 6 === 0 ? 3.2 : 2.1, 0, Math.PI * 2)
+        ctx.arc(x, y, rad, 0, Math.PI * 2)
+        ctx.fillStyle = `rgba(255, 245, 206, ${alpha.toFixed(2)})`
         ctx.fill()
+        ctx.lineWidth = 1.4
+        ctx.strokeStyle = `rgba(42, 24, 10, ${(alpha * 0.78).toFixed(2)})`
+        ctx.stroke()
       }
 
-      // 检测首颗碰撞钉 → 画虚线撞击圈与 6 帧反弹方向暗示
+      // 检测首颗碰撞钉 → 画双环高对比撞击圈与反弹方向暗示
       if (!hitFound) {
         for (const p of this.pegs) {
           if (p.cleared) continue
@@ -1522,7 +1552,12 @@ export class BrassDropEngine {
           const d = Math.hypot(dx, dy)
           if (d <= BALL_R + p.r) {
             hitFound = true
-            ctx.strokeStyle = "rgba(253, 224, 71, 0.85)"
+            ctx.strokeStyle = "rgba(42, 24, 10, 0.72)"
+            ctx.lineWidth = 4
+            ctx.beginPath()
+            ctx.arc(p.x, p.y, p.r + 6, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.strokeStyle = "rgba(250, 204, 21, 0.95)"
             ctx.lineWidth = 2
             ctx.beginPath()
             ctx.arc(p.x, p.y, p.r + 6, 0, Math.PI * 2)
@@ -1534,11 +1569,18 @@ export class BrassDropEngine {
             const rvx = vx - (1 + PEG_RESTITUTION) * vn * nx
             const rvy = vy - (1 + PEG_RESTITUTION) * vn * ny
             const rLen = Math.max(1, Math.hypot(rvx, rvy))
-            ctx.strokeStyle = "rgba(253, 224, 71, 0.5)"
+            ctx.strokeStyle = "rgba(42, 24, 10, 0.65)"
+            ctx.lineWidth = 3.2
             ctx.setLineDash([4, 4])
             ctx.beginPath()
             ctx.moveTo(x, y)
-            ctx.lineTo(x + (rvx / rLen) * 46, y + (rvy / rLen) * 46)
+            ctx.lineTo(x + (rvx / rLen) * 48, y + (rvy / rLen) * 48)
+            ctx.stroke()
+            ctx.strokeStyle = "rgba(253, 224, 71, 0.92)"
+            ctx.lineWidth = 1.6
+            ctx.beginPath()
+            ctx.moveTo(x, y)
+            ctx.lineTo(x + (rvx / rLen) * 48, y + (rvy / rLen) * 48)
             ctx.stroke()
             ctx.setLineDash([])
             break

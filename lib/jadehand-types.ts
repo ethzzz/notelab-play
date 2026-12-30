@@ -53,6 +53,12 @@ export type CharmId =
   | "coin_press"
   | "jade_abacus"
   | "phoenix_wax"
+  | "gilt_ledger"
+  | "growing_vine"
+  | "steel_anvil"
+  | "ace_monocle"
+  | "club_crown"
+  | "echo_pocket"
 
 export interface CharmDef {
   id: CharmId
@@ -62,12 +68,33 @@ export interface CharmDef {
   rarity: CharmRarity
   cost: number
   accent: string
-  icon: "bell" | "heart" | "spade" | "diamond" | "club" | "seal" | "crown" | "loupe" | "die" | "abacus" | "flame" | "coin" | "gem" | "wax"
+  icon:
+    | "bell"
+    | "heart"
+    | "spade"
+    | "diamond"
+    | "club"
+    | "seal"
+    | "crown"
+    | "loupe"
+    | "die"
+    | "abacus"
+    | "flame"
+    | "coin"
+    | "gem"
+    | "wax"
+    | "ledger"
+    | "vine"
+    | "anvil"
+    | "eye"
+    | "watch"
 }
 
 export interface CharmInstance {
   uid: string
   id: CharmId
+  /** 成长型徽章累计数值（如翡翠藤蔓累计 +倍率、精钢砧台累计 +筹码） */
+  stacks?: number
 }
 
 export type BossRuleId =
@@ -80,7 +107,7 @@ export type BossRuleId =
   | "grand_house"
 
 export interface BlindDef {
-  ante: number          // 1..6
+  ante: number          // 1..6 主线，7+ 无尽加赛
   stage: 0 | 1 | 2      // 0=小盲, 1=大盲, 2=首领盲注
   kind: "small" | "big" | "boss"
   name: string
@@ -88,10 +115,11 @@ export interface BlindDef {
   reward: number
   bossRule: BossRuleId
   bossHint?: string
+  endless?: boolean
 }
 
 export interface ScoringStep {
-  kind: "card" | "enhance" | "charm" | "boss_penalty" | "final"
+  kind: "card" | "enhance" | "charm" | "held" | "boss_penalty" | "final"
   targetId?: string     // 卡牌 id 或徽章 uid
   label: string         // 飘字文案，如 "+10"、"+4 倍"、"×1.5"
   tone: "chip" | "mult" | "xmult" | "gold" | "warn"
@@ -101,7 +129,7 @@ export interface ScoringStep {
 
 export interface ShopItem {
   uid: string
-  kind: "charm" | "manual" | "wax"
+  kind: "charm" | "manual" | "wax" | "trim"
   title: string
   badge: string
   desc: string
