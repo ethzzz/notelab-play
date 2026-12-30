@@ -1,7 +1,7 @@
 # notelab-play —— C 端游戏台独立仓库
 
 > 本文件只写「本仓特有、不知道就会出错」的信息。全局规范（服务器、纪律、提交格式）见根 `../AGENTS.md`。
-> 🎨 **统一 UI 与高级布局规范**：新建页面或调整布局/配色/动效前，必读工作区统一 Skill `../notelab-c/.agents/skills/haolo-ui-layout/SKILL.md`（对外品牌统一 **Haolo Space**）。
+> 🎨 **统一 UI 与高级布局规范**：本仓已同步内置 Skill [`.agents/skills/haolo-ui-layout/SKILL.md`](./.agents/skills/haolo-ui-layout/SKILL.md)（唯一编辑真源在 `notelab-c`，改真源后跑 `notelab-c/ops/sync-skills.ps1` 同步）。新建页面或调整布局/配色/动效前必读（对外品牌统一 **Haolo Space**）。
 
 ## 定位
 
