@@ -87,7 +87,7 @@ export default function GamesShell({ children }: { children: ReactNode }) {
           <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-base text-white ${dark ? "bg-gradient-to-br from-indigo-500 to-violet-600 shadow-[0_0_16px_rgba(99,102,241,0.35)] ring-1 ring-indigo-400/40" : "bg-gradient-to-br from-indigo-600 to-violet-600 shadow-md shadow-indigo-600/25 ring-1 ring-indigo-400/30"}`}>
             🎮
           </span>
-          <span className="font-bold tracking-wide whitespace-nowrap">NoteLab 游戏中心</span>
+          <span className="font-bold tracking-wide whitespace-nowrap">Haolo Space 游戏中心</span>
         </Link>
 
         <nav className="hidden md:flex items-center gap-1 ml-4">
@@ -115,7 +115,7 @@ export default function GamesShell({ children }: { children: ReactNode }) {
               dark ? "text-zinc-300 hover:bg-white/10 hover:text-white" : "text-zinc-600 hover:bg-white/70 hover:text-zinc-900"
             }`}
           >
-            <ExternalLink size={15} /> 返回 NoteLab
+            <ExternalLink size={15} /> 返回 Haolo Space
           </a>
         </nav>
 
