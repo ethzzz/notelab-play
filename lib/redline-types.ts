@@ -299,6 +299,21 @@ export interface BoxBlock {
   walkable?: boolean
 }
 
+export interface JumpPadDef {
+  x: number
+  y: number
+  z: number
+  vx: number
+  vy: number
+  vz: number
+}
+
+export interface BarrelDef {
+  x: number
+  y: number
+  z: number
+}
+
 export interface ArenaMapDef {
   id: MapId
   code: string
@@ -317,6 +332,8 @@ export interface ArenaMapDef {
   playerSpawn: [number, number, number]
   enemySpawns: Array<[number, number, number]>
   blocks: BoxBlock[]
+  jumpPads: JumpPadDef[]
+  barrels: BarrelDef[]
 }
 
 export type FpsPhase = "title" | "playing" | "perk" | "paused" | "victory" | "gameover"

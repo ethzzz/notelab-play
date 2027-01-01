@@ -1,6 +1,7 @@
-// 《赤线突击》零 React 开销 2D 矢量战术叠加层（动态准星、爆头双 ×、360° 受击方向弧、3D 投影飘字与子弹时间暗角）
+// 《赤线突击》零 React 开销 2D 矢量战术叠加层
+// 包含：360° 随视角旋转战术小地图雷达、受损敌兵投影血条、多杀/空杀/油桶连爆横幅、动态准星、爆头双 ×、360° 受击弧与飘字。
 
-import type { WeaponId } from "./redline-types"
+import type { EnemyKind, WeaponId } from "./redline-types"
 
 export interface DamageArc {
   /** 攻击来源相对于当前视角的方位角（弧度：0=正前，π/2=右，-π/2=左，π=正后） */
@@ -20,6 +21,34 @@ export interface ScreenPopup {
   maxLife: number
 }
 
+export interface StreakBanner {
+  title: string
+  subtitle: string
+  color: string
+  life: number
+  maxLife: number
+}
+
+export interface EnemyBarProjection {
+  sx: number
+  sy: number
+  ratio: number
+  isBoss: boolean
+}
+
+export interface RadarData {
+  px: number
+  pz: number
+  yaw: number
+  halfW: number
+  halfD: number
+  blocks: Array<{ x: number; z: number; w: number; d: number }>
+  enemies: Array<{ x: number; z: number; kind: EnemyKind }>
+  barrels: Array<{ x: number; z: number }>
+  pads: Array<{ x: number; z: number }>
+  pickups: Array<{ x: number; z: number }>
+}
+
 export interface HudCanvasFrame {
   active: boolean
   weapon: WeaponId
@@ -35,6 +64,9 @@ export interface HudCanvasFrame {
   hpRatio: number
   arcs: DamageArc[]
   popups: ScreenPopup[]
+  streak: StreakBanner | null
+  enemyBars: EnemyBarProjection[]
+  radar: RadarData | null
 }
 
 export class RedlineHudCanvas {
@@ -81,7 +113,7 @@ export class RedlineHudCanvas {
     if (f.focusActive) {
       const vg = ctx.createRadialGradient(cx, cy, Math.min(w, h) * 0.28, cx, cy, Math.max(w, h) * 0.68)
       vg.addColorStop(0, "rgba(245, 158, 11, 0)")
-      vg.addColorStop(1, "rgba(180, 83, 9, 0.26)")
+      vg.addColorStop(1, "rgba(180, 83, 9, 0.28)")
       ctx.fillStyle = vg
       ctx.fillRect(0, 0, w, h)
     }
@@ -97,17 +129,29 @@ export class RedlineHudCanvas {
       ctx.fillRect(0, 0, w, h)
     }
 
-    // 3) 磁轨狙击开镜精简战术镜圈
+    // 3) 受损敌兵 3D 投影微型血条
+    for (const eb of f.enemyBars) {
+      const bw = eb.isBoss ? 56 : 36
+      const bh = eb.isBoss ? 5 : 4
+      const bx = eb.sx - bw / 2
+      const by = eb.sy
+      ctx.fillStyle = "rgba(10, 14, 20, 0.78)"
+      ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2)
+      ctx.fillStyle = eb.isBoss ? "#f43f5e" : "#ef4444"
+      ctx.fillRect(bx, by, Math.max(2, bw * eb.ratio), bh)
+    }
+
+    // 4) 磁轨狙击开镜精简战术镜圈
     if (f.ads && f.weapon === "railgun") {
       const r = Math.min(w, h) * 0.34
       ctx.save()
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.42)"
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.44)"
       ctx.lineWidth = 1.5
       ctx.beginPath()
       ctx.arc(cx, cy, r, 0, Math.PI * 2)
       ctx.stroke()
 
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.35)"
+      ctx.strokeStyle = "rgba(125, 211, 252, 0.36)"
       ctx.lineWidth = 1
       ctx.beginPath()
       ctx.moveTo(cx - r, cy); ctx.lineTo(cx - 12, cy)
@@ -116,7 +160,6 @@ export class RedlineHudCanvas {
       ctx.moveTo(cx, cy + 12); ctx.lineTo(cx, cy + r)
       ctx.stroke()
 
-      // 密位刻度
       for (const off of [-60, -30, 30, 60]) {
         ctx.beginPath()
         ctx.moveTo(cx + off, cy - 4); ctx.lineTo(cx + off, cy + 4)
@@ -126,7 +169,7 @@ export class RedlineHudCanvas {
       ctx.restore()
     }
 
-    // 4) 360° 受击方向红色弧形指示器
+    // 5) 360° 受击方向红色弧形指示器
     for (const arc of f.arcs) {
       const a = Math.max(0, arc.life / arc.maxLife)
       const screenAngle = arc.relAngle - Math.PI / 2
@@ -142,7 +185,7 @@ export class RedlineHudCanvas {
       ctx.restore()
     }
 
-    // 5) 飘浮伤害数字
+    // 6) 飘浮伤害数字
     ctx.textAlign = "center"
     ctx.textBaseline = "middle"
     for (const p of f.popups) {
@@ -160,7 +203,7 @@ export class RedlineHudCanvas {
       ctx.restore()
     }
 
-    // 6) 动态准星（霰弹圆环 / 步枪四向十字 / 磁轨精密点）
+    // 7) 动态准星
     const gap = Math.max(4, Math.min(44, f.spreadPx))
     ctx.save()
     if (f.weapon === "shotgun") {
@@ -196,13 +239,11 @@ export class RedlineHudCanvas {
       }
     }
 
-    // 中心红点
     ctx.fillStyle = f.ads ? "#ef4444" : "#ffffff"
     ctx.beginPath()
     ctx.arc(cx, cy, f.ads ? 2.2 : 1.7, 0, Math.PI * 2)
     ctx.fill()
 
-    // 换弹环形进度条
     if (f.reloading) {
       ctx.strokeStyle = "rgba(15, 23, 42, 0.55)"
       ctx.lineWidth = 3.5
@@ -216,7 +257,7 @@ export class RedlineHudCanvas {
       ctx.stroke()
     }
 
-    // 7) 命中 × / 爆头绯红双 ×
+    // 8) 命中 × / 爆头绯红双 ×
     if (f.hitMarkerLife > 0) {
       const a = Math.min(1, f.hitMarkerLife / 0.14)
       const inR = f.hitMarkerCrit ? 6 : 5
@@ -232,7 +273,6 @@ export class RedlineHudCanvas {
       }
     }
 
-    // 爆头战术徽标跳字
     if (f.headshotBannerLife > 0) {
       const a = Math.min(1, f.headshotBannerLife / 0.25)
       ctx.globalAlpha = a
@@ -243,8 +283,180 @@ export class RedlineHudCanvas {
       ctx.strokeText("HEADSHOT ×2", cx, cy + 36)
       ctx.fillText("HEADSHOT ×2", cx, cy + 36)
     }
+    ctx.restore()
+
+    // 9) 连杀 / 空中狙杀 / 油桶连爆播报印章
+    if (f.streak && f.streak.life > 0) {
+      const t = 1 - f.streak.life / f.streak.maxLife
+      const fade = Math.min(1, f.streak.life / 0.35)
+      const popScale = t < 0.15 ? 1.25 - (t / 0.15) * 0.25 : 1.0
+      const sy = Math.max(94, cy - Math.min(148, h * 0.22))
+      ctx.save()
+      ctx.globalAlpha = fade
+      ctx.translate(cx, sy)
+      ctx.scale(popScale, popScale)
+
+      ctx.font = '900 19px ui-monospace, "SF Mono", Menlo, monospace'
+      ctx.lineWidth = 5
+      ctx.strokeStyle = "rgba(10, 14, 22, 0.88)"
+      ctx.strokeText(f.streak.title, 0, 0)
+      ctx.fillStyle = f.streak.color
+      ctx.fillText(f.streak.title, 0, 0)
+
+      ctx.font = '800 11px ui-sans-serif, system-ui, sans-serif'
+      ctx.lineWidth = 3
+      ctx.strokeText(f.streak.subtitle, 0, 18)
+      ctx.fillStyle = "#f8fafc"
+      ctx.fillText(f.streak.subtitle, 0, 18)
+      ctx.restore()
+    }
+
+    // 10) 左上角 360° 随视角旋转战术小地图雷达
+    if (f.radar) {
+      this.drawRadar(ctx, f.radar, w)
+    }
 
     ctx.restore()
+  }
+
+  private drawRadar(ctx: CanvasRenderingContext2D, r: RadarData, viewW: number): void {
+    const compact = viewW < 640
+    const rad = compact ? 42 : 58
+    const cx = compact ? 12 + rad : 16 + rad
+    const cy = compact ? 92 + rad : 62 + rad
+    const rangeMeters = 28
+    const scale = rad / rangeMeters
+
+    // 世界偏移 → 玩家朝上局部坐标（Three.js 朝 -Z 时 forward = (-sin(yaw), -cos(yaw))，right = (cos(yaw), -sin(yaw))）
+    const sinY = Math.sin(r.yaw)
+    const cosY = Math.cos(r.yaw)
+    const toRadar = (wx: number, wz: number): [number, number] => {
+      const dx = wx - r.px
+      const dz = wz - r.pz
+      const right = dx * cosY - dz * sinY
+      const forward = -dx * sinY - dz * cosY
+      return [right * scale, -forward * scale]
+    }
+
+    ctx.save()
+    ctx.translate(cx, cy)
+
+    // 底盘暗圆 + 裁切区
+    ctx.beginPath()
+    ctx.arc(0, 0, rad, 0, Math.PI * 2)
+    ctx.fillStyle = "rgba(10, 14, 21, 0.78)"
+    ctx.fill()
+    ctx.save()
+    ctx.clip()
+
+    // 距离标尺同心环与十字线
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.18)"
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.arc(0, 0, rad * 0.5, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(-rad, 0); ctx.lineTo(rad, 0)
+    ctx.moveTo(0, -rad); ctx.lineTo(0, rad)
+    ctx.stroke()
+
+    // 视野扇形（朝正上方）
+    ctx.fillStyle = "rgba(248, 250, 252, 0.08)"
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.arc(0, 0, rad, -Math.PI / 2 - 0.56, -Math.PI / 2 + 0.56)
+    ctx.closePath()
+    ctx.fill()
+
+    // 竞技场掩体轮廓（随玩家视角反向旋转）
+    ctx.save()
+    ctx.rotate(r.yaw)
+    ctx.fillStyle = "rgba(203, 213, 225, 0.2)"
+    for (const b of r.blocks) {
+      const bx = (b.x - r.px) * scale
+      const bz = (b.z - r.pz) * scale
+      ctx.fillRect(bx - (b.w * scale) / 2, bz - (b.d * scale) / 2, b.w * scale, b.d * scale)
+    }
+    // 竞技场外框
+    ctx.strokeStyle = "rgba(220, 38, 38, 0.45)"
+    ctx.lineWidth = 1.5
+    ctx.strokeRect((-r.halfW - r.px) * scale, (-r.halfD - r.pz) * scale, r.halfW * 2 * scale, r.halfD * 2 * scale)
+    ctx.restore()
+
+    // 跳板（青色小点）
+    ctx.fillStyle = "#22d3ee"
+    for (const pad of r.pads) {
+      const [px, py] = toRadar(pad.x, pad.z)
+      ctx.beginPath(); ctx.arc(px, py, 2.5, 0, Math.PI * 2); ctx.fill()
+    }
+
+    // 未引爆油桶（橙红小点）
+    ctx.fillStyle = "#fb923c"
+    for (const bar of r.barrels) {
+      const [bx, by] = toRadar(bar.x, bar.z)
+      ctx.fillRect(bx - 2, by - 2, 4, 4)
+    }
+
+    // 补给包（翠绿圆点）
+    ctx.fillStyle = "#34d399"
+    for (const pk of r.pickups) {
+      const [kx, ky] = toRadar(pk.x, pk.z)
+      ctx.beginPath(); ctx.arc(kx, ky, 3, 0, Math.PI * 2); ctx.fill()
+    }
+
+    // 敌方雷达信号（超出范围则贴边指示方向！）
+    for (const e of r.enemies) {
+      let [ex, ey] = toRadar(e.x, e.z)
+      const d = Math.hypot(ex, ey)
+      if (d > rad - 5) {
+        ex = (ex / d) * (rad - 5)
+        ey = (ey / d) * (rad - 5)
+      }
+      if (e.kind === "boss") {
+        ctx.fillStyle = "#f43f5e"
+        ctx.beginPath()
+        ctx.moveTo(ex, ey - 5.5)
+        ctx.lineTo(ex + 5, ey)
+        ctx.lineTo(ex, ey + 5.5)
+        ctx.lineTo(ex - 5, ey)
+        ctx.closePath()
+        ctx.fill()
+      } else if (e.kind === "juggernaut") {
+        ctx.fillStyle = "#f59e0b"
+        ctx.fillRect(ex - 3.5, ey - 3.5, 7, 7)
+      } else {
+        ctx.fillStyle = e.kind === "marksman" ? "#fb7185" : "#ef4444"
+        ctx.beginPath()
+        ctx.arc(ex, ey, 3.2, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+
+    // 玩家中心指向三角
+    ctx.fillStyle = "#ffffff"
+    ctx.beginPath()
+    ctx.moveTo(0, -5.5)
+    ctx.lineTo(4, 4.5)
+    ctx.lineTo(0, 2.2)
+    ctx.lineTo(-4, 4.5)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.restore()
+
+    // 外圈工业金属描边 + 北向红刻点
+    ctx.beginPath()
+    ctx.arc(0, 0, rad, 0, Math.PI * 2)
+    ctx.strokeStyle = "rgba(248, 250, 252, 0.28)"
+    ctx.lineWidth = 1.6
+    ctx.stroke()
+
+    ctx.beginPath()
+    ctx.arc(0, 0, rad, -Math.PI / 2 - 0.35, -Math.PI / 2 + 0.35)
+    ctx.strokeStyle = "#dc2626"
+    ctx.lineWidth = 2.6
+    ctx.stroke()
+
     ctx.restore()
   }
 }

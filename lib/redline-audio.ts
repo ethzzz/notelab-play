@@ -278,6 +278,112 @@ class RedlineAudio {
     })
   }
 
+  /** 爆破油桶重低音轰鸣 */
+  playExplosion(): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    const sub = ctx.createOscillator()
+    const g = ctx.createGain()
+    sub.type = "sawtooth"
+    sub.frequency.setValueAtTime(115, t)
+    sub.frequency.exponentialRampToValueAtTime(24, t + 0.46)
+    const lp = ctx.createBiquadFilter()
+    lp.type = "lowpass"
+    lp.frequency.setValueAtTime(420, t)
+    lp.frequency.exponentialRampToValueAtTime(80, t + 0.44)
+    g.gain.setValueAtTime(0.4, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.48)
+    sub.connect(lp).connect(g).connect(ctx.destination)
+    sub.start(t)
+    sub.stop(t + 0.5)
+    this.noiseBurst(0.36, 620, 0.55, 0.34)
+    this.noiseBurst(0.18, 1900, 1.0, 0.16)
+  }
+
+  /** 弹射跳板气动升空 */
+  playJumpPad(): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    o.type = "sine"
+    o.frequency.setValueAtTime(190, t)
+    o.frequency.exponentialRampToValueAtTime(680, t + 0.22)
+    g.gain.setValueAtTime(0.18, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.25)
+    o.connect(g).connect(ctx.destination)
+    o.start(t)
+    o.stop(t + 0.26)
+    this.noiseBurst(0.14, 1800, 1.4, 0.09)
+  }
+
+  /** 战地补给拾取清脆提示 */
+  playPickup(): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    ;[659.25, 987.77].forEach((hz, i) => {
+      const o = ctx.createOscillator()
+      const g = ctx.createGain()
+      o.type = "sine"
+      o.frequency.setValueAtTime(hz, t + i * 0.05)
+      g.gain.setValueAtTime(0.12, t + i * 0.05)
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.05 + 0.18)
+      o.connect(g).connect(ctx.destination)
+      o.start(t + i * 0.05)
+      o.stop(t + i * 0.05 + 0.2)
+    })
+  }
+
+  /** 连杀播报递增战术铜鸣（双杀 / 三连破 / 四杀 / 主宰） */
+  playStreak(tier: number): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    const chord = tier >= 5
+      ? [523.25, 659.25, 783.99, 1046.5]
+      : tier === 4
+        ? [493.88, 659.25, 987.77]
+        : tier === 3
+          ? [440.0, 659.25, 880.0]
+          : [392.0, 587.33]
+    chord.forEach((hz, i) => {
+      const o = ctx.createOscillator()
+      const g = ctx.createGain()
+      o.type = "triangle"
+      o.frequency.setValueAtTime(hz, t + i * 0.045)
+      g.gain.setValueAtTime(0.13, t + i * 0.045)
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.045 + 0.34)
+      o.connect(g).connect(ctx.destination)
+      o.start(t + i * 0.045)
+      o.stop(t + i * 0.045 + 0.36)
+    })
+  }
+
+  /** 黄铜弹壳落地叮当轻响 */
+  playShellClink(): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    const hz = 3400 + Math.random() * 900
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    o.type = "sine"
+    o.frequency.setValueAtTime(hz, t)
+    g.gain.setValueAtTime(0.032, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.04)
+    o.connect(g).connect(ctx.destination)
+    o.start(t)
+    o.stop(t + 0.045)
+  }
+
+  /** 战术步伐轻踏与落地缓冲 */
+  playFootstep(heavy = false): void {
+    this.noiseBurst(heavy ? 0.07 : 0.032, heavy ? 280 : 420, 1.5, heavy ? 0.11 : 0.04)
+  }
+
   private noiseBurst(dur: number, freq: number, q: number, gain: number): void {
     const ctx = this.ready()
     if (!ctx || !this.noiseBuf) return

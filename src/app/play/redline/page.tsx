@@ -337,7 +337,9 @@ export default function RedlinePage() {
               <span className={`inline-flex items-center gap-1 ${hud.focus >= 25 ? "text-amber-300" : "text-slate-400"}`}>
                 <Zap size={10} /> 子弹时间 (Q)
               </span>
-              <span className="rl-mono text-amber-200">{hud.focus}%</span>
+              <span className="rl-mono text-amber-200">
+                {hud.focus}% · {hud.dashReady >= 1 ? "滑铲就绪" : "滑铲充能"}
+              </span>
             </div>
             <div className="rl-bar-track mt-1">
               <div
@@ -440,7 +442,7 @@ export default function RedlinePage() {
               赤线突击
             </h1>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              日光清水混凝土立体竞技场单机第一人称射击：三把实体 3D 战术武器、真实爆头双倍暴击、滑铲闪避与子弹时间连杀，迎战四波敌阵与赤铁霸主。
+              日光清水混凝土立体竞技场单机 FPS：拉丝枪钢 3D 武器与物理抛壳、二层制高点弹射跳板、爆破油桶连锁清场、360° 战术雷达与真爆头连杀播报。
             </p>
 
             {/* 3 张地图选择 */}
