@@ -25,29 +25,80 @@ interface WeaponGripSpec {
   loadPort: THREE.Vector3
 }
 
-/** 精确标定在 weaponPivot 局部坐标系下的左右手腕落点（手掌位于手腕前方，故左腕放护木左下方、右腕放握把右后方） */
+/** 精确标定在 weaponPivot 局部坐标系下的左右手腕落点（手掌位于手腕前方，左腕精准托住护木/泵动护木） */
 const GRIP_SPECS: Record<WeaponId, WeaponGripSpec> = {
   rifle: {
-    rightHand: new THREE.Vector3(0.028, -0.098, 0.065),
-    leftHand: new THREE.Vector3(-0.044, -0.058, -0.23),
-    magWell: new THREE.Vector3(-0.022, -0.115, -0.11),
+    rightHand: new THREE.Vector3(0.022, -0.088, 0.048),
+    leftHand: new THREE.Vector3(-0.042, -0.056, -0.3),
+    magWell: new THREE.Vector3(-0.02, -0.115, -0.11),
     boltHandle: new THREE.Vector3(0.036, 0.015, -0.07),
     loadPort: new THREE.Vector3(-0.02, -0.09, -0.11),
   },
   shotgun: {
-    rightHand: new THREE.Vector3(0.028, -0.084, 0.1),
-    leftHand: new THREE.Vector3(-0.046, -0.06, -0.22),
+    rightHand: new THREE.Vector3(0.022, -0.078, 0.088),
+    leftHand: new THREE.Vector3(-0.044, -0.058, -0.28),
     magWell: new THREE.Vector3(-0.02, -0.072, -0.05),
     boltHandle: new THREE.Vector3(0.034, 0.008, -0.02),
     loadPort: new THREE.Vector3(-0.02, -0.072, -0.04),
   },
   railgun: {
-    rightHand: new THREE.Vector3(0.028, -0.088, 0.115),
-    leftHand: new THREE.Vector3(-0.044, -0.064, -0.21),
+    rightHand: new THREE.Vector3(0.024, -0.082, 0.1),
+    leftHand: new THREE.Vector3(-0.042, -0.062, -0.27),
     magWell: new THREE.Vector3(-0.02, -0.105, -0.05),
     boltHandle: new THREE.Vector3(0.052, 0.024, 0.04),
     loadPort: new THREE.Vector3(-0.02, -0.09, -0.05),
   },
+}
+
+/**
+ * 按骨骼主导权重对 SkinnedMesh 的三角面做几何级精准过滤：
+ * 彻底删除头盔/护领/胸甲/肩甲等不在白名单骨骼上的三角面（绝不受 AnimationMixer 关键帧覆写，零悬浮碎面与穿模！）。
+ */
+function filterSkinnedMeshTriangles(mesh: THREE.SkinnedMesh, allowBone: (boneName: string) => boolean): void {
+  const geo = mesh.geometry
+  const idx = geo.index
+  const skinIdx = geo.getAttribute("skinIndex")
+  const skinWt = geo.getAttribute("skinWeight")
+  const bones = mesh.skeleton?.bones
+  if (!idx || !skinIdx || !skinWt || !bones || bones.length === 0) return
+
+  const boneAllowed = bones.map((b) => allowBone(b.name || ""))
+  const vertAllowed = new Uint8Array(skinIdx.count)
+  for (let v = 0; v < skinIdx.count; v++) {
+    // 取最大权重的主导骨骼；若任一显著权重（>0.35）落在禁止骨骼（如头/胸/领口）上也剔除，杜绝边缘拉伸碎带！
+    let allowed = true
+    let bestW = -1
+    let bestAllow = false
+    for (let k = 0; k < 4; k++) {
+      const w = skinWt.getComponent(v, k)
+      if (w <= 0.001) continue
+      const bi = Math.round(skinIdx.getComponent(v, k))
+      const ok = bi >= 0 && bi < boneAllowed.length ? boneAllowed[bi] : false
+      if (w > bestW) {
+        bestW = w
+        bestAllow = ok
+      }
+      if (w > 0.32 && !ok) {
+        allowed = false
+      }
+    }
+    vertAllowed[v] = allowed && bestAllow ? 1 : 0
+  }
+
+  const kept: number[] = []
+  const arr = idx.array
+  for (let i = 0; i < arr.length; i += 3) {
+    const a = arr[i]
+    const b = arr[i + 1]
+    const c = arr[i + 2]
+    if (vertAllowed[a] && vertAllowed[b] && vertAllowed[c]) {
+      kept.push(a, b, c)
+    }
+  }
+
+  const clonedGeo = geo.clone()
+  clonedGeo.setIndex(kept)
+  mesh.geometry = clonedGeo
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -145,23 +196,18 @@ export class FirstPersonOperatorRig {
     const body = SkeletonUtils.clone(gltf.scene) as THREE.Group
     body.traverse((obj) => {
       const n = obj.name
-      // 折叠整个上身脊椎、胸甲、双肩与头颅，仅保留腰带/盆骨与装甲双腿战靴，彻底杜绝低头穿模进空心胸腔！
-      if (
-        n.endsWith("Spine") ||
-        n.endsWith("Spine1") ||
-        n.endsWith("Spine2") ||
-        n.endsWith("Head") ||
-        n.endsWith("Neck") ||
-        n.endsWith("LeftShoulder") ||
-        n.endsWith("RightShoulder")
-      ) {
-        obj.scale.setScalar(0.0005)
-      }
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh
         if (n.toLowerCase().includes("visor")) {
           mesh.visible = false
           return
+        }
+        // 三角面级精准剔除：仅保留腰部以下双腿与战靴（Leg / Foot / Toe / Hips），100% 消除头盔/胸甲/上臂遮挡！
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          filterSkinnedMeshTriangles(
+            mesh as THREE.SkinnedMesh,
+            (bn) => bn.includes("Hips") || bn.includes("Leg") || bn.includes("Foot") || bn.includes("Toe"),
+          )
         }
         mesh.castShadow = true
         mesh.receiveShadow = true
@@ -201,9 +247,6 @@ export class FirstPersonOperatorRig {
 
     arms.traverse((obj) => {
       const n = obj.name
-      if (n.endsWith("Head") || n.endsWith("Neck") || n.endsWith("LeftUpLeg") || n.endsWith("RightUpLeg")) {
-        obj.scale.setScalar(0.0005)
-      }
       if (n.endsWith("LeftArm")) this.leftArm = obj
       else if (n.endsWith("LeftForeArm")) this.leftForeArm = obj
       else if (n.endsWith("LeftHand")) this.leftHand = obj
@@ -242,6 +285,13 @@ export class FirstPersonOperatorRig {
         if (n.toLowerCase().includes("visor")) {
           mesh.visible = false
           return
+        }
+        // 三角面级精准剔除：仅保留大臂/前臂/五指装甲手套三角面，100% 删掉头盔、护领、胸甲与腿部残片！
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          filterSkinnedMeshTriangles(
+            mesh as THREE.SkinnedMesh,
+            (bn) => (bn.includes("Arm") || bn.includes("Hand")) && !bn.includes("Shoulder"),
+          )
         }
         mesh.frustumCulled = false
         mesh.castShadow = false
