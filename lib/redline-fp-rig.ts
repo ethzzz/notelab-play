@@ -202,11 +202,11 @@ export class FirstPersonOperatorRig {
           mesh.visible = false
           return
         }
-        // 三角面级精准剔除：仅保留腰部以下双腿与战靴（Leg / Foot / Toe / Hips），100% 消除头盔/胸甲/上臂遮挡！
+        // 三角面级精准剔除：仅保留双腿与战靴（Leg / Foot / Toe），连腰带环也一并剔除杜绝低头空心腰圈！
         if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
           filterSkinnedMeshTriangles(
             mesh as THREE.SkinnedMesh,
-            (bn) => bn.includes("Hips") || bn.includes("Leg") || bn.includes("Foot") || bn.includes("Toe"),
+            (bn) => bn.includes("Leg") || bn.includes("Foot") || bn.includes("Toe"),
           )
         }
         mesh.castShadow = true
@@ -239,9 +239,8 @@ export class FirstPersonOperatorRig {
 
   private buildArmsClone(gltf: GLTF): void {
     const arms = SkeletonUtils.clone(gltf.scene) as THREE.Group
-    // 关键标定：scale=1.06 时肩高=1.60m，放置于 y=-1.88 可让双肩严格位于眼下 28cm 处！
-    // 侧身偏转 -0.34 rad 让左肩自然前探、胸腔沉在画面底缘之外，绝不遮挡左侧视野！
-    arms.position.set(0.05, -1.88, -0.05)
+    // 关键标定：z=-0.14 使左臂能轻松伸到 AK 木质护木与霰弹泵动护木正下方，肩位仍严格位于眼下 28cm！
+    arms.position.set(0.06, -1.88, -0.14)
     arms.rotation.set(0, -0.34, 0)
     arms.scale.setScalar(1.06)
 
@@ -256,9 +255,10 @@ export class FirstPersonOperatorRig {
 
       // 紧握战术手势：Soldier.glb 掌心为 -X、指节沿 +Y，绕 +Z 大角度正向旋转可将五指彻底卷紧贴合护木与握把！
       if (n.includes("LeftHandThumb")) {
-        if (n.endsWith("1")) obj.rotation.set(0.45, 0.25, 0.72)
-        else if (n.endsWith("2")) obj.rotation.set(0, 0, 0.55)
-        else obj.rotation.set(0, 0, 0.45)
+        // 左手大拇指内收平贴护木左侧，不向上竖起
+        if (n.endsWith("1")) obj.rotation.set(-0.35, -0.45, 1.05)
+        else if (n.endsWith("2")) obj.rotation.set(0, 0, 0.78)
+        else obj.rotation.set(0, 0, 0.58)
       } else if (n.includes("RightHandThumb")) {
         if (n.endsWith("1")) obj.rotation.set(-0.25, -0.35, 0.95)
         else if (n.endsWith("2")) obj.rotation.set(0, 0, 0.65)
