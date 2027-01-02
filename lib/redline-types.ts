@@ -338,6 +338,8 @@ export interface ArenaMapDef {
 
 export type FpsPhase = "title" | "playing" | "perk" | "paused" | "victory" | "gameover"
 
+export type AimMode = "hip" | "tactical" | "ads"
+
 export interface KillFeedItem {
   id: number
   text: string
@@ -368,6 +370,7 @@ export interface FpsHudSnapshot {
   reloading: boolean
   reloadProgress: number // 0..1
   ads: boolean
+  aimMode: AimMode
   combo: number
   kills: number
   headshots: number

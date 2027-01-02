@@ -139,6 +139,10 @@ export class RedlineAssetBundle {
     this.ready = true
   }
 
+  getSoldierGltf(): GLTF | null {
+    return this.soldierGltf
+  }
+
   async loadMapHdri(mapId: MapId): Promise<{ env: THREE.Texture; bg: THREE.Texture } | null> {
     const cached = this.hdriCache.get(mapId)
     if (cached) return cached
@@ -176,25 +180,25 @@ export class RedlineAssetBundle {
       rifle: {
         rotY: Math.PI / 2,
         targetLen: 0.92,
-        hipPos: [0.22, -0.21, -0.44],
+        hipPos: [0.21, -0.2, -0.37],
         hipRotY: 0.055,
-        adsPos: [0.0, -0.146, -0.32],
+        adsPos: [0.0, -0.146, -0.29],
         muzzleYBias: 0.032,
       },
       shotgun: {
         rotY: -Math.PI / 2,
         targetLen: 0.96,
-        hipPos: [0.22, -0.21, -0.46],
+        hipPos: [0.21, -0.2, -0.39],
         hipRotY: 0.06,
-        adsPos: [0.0, -0.102, -0.34],
+        adsPos: [0.0, -0.102, -0.31],
         muzzleYBias: 0.03,
       },
       railgun: {
         rotY: Math.PI,
-        targetLen: 1.18,
-        hipPos: [0.21, -0.21, -0.48],
+        targetLen: 1.15,
+        hipPos: [0.2, -0.2, -0.41],
         hipRotY: 0.05,
-        adsPos: [0.0, -0.14, -0.28],
+        adsPos: [0.0, -0.14, -0.26],
         muzzleYBias: 0.015,
       },
     }

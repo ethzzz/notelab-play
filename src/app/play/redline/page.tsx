@@ -59,6 +59,7 @@ const INIT_HUD: FpsHudSnapshot = {
   reloading: false,
   reloadProgress: 0,
   ads: false,
+  aimMode: "hip",
   combo: 0,
   kills: 0,
   headshots: 0,
@@ -355,8 +356,24 @@ export default function RedlinePage() {
           <div className="rl-panel rl-bottom-right">
             <div className="flex items-baseline justify-between">
               <span className="text-[11px] font-bold text-slate-300">{curWeaponSpec.name}</span>
-              <span className="rl-mono text-[10px] text-amber-300">
-                {hud.reloading ? "换弹中…" : hud.ads ? "ADS" : "R 换弹"}
+              <span
+                className={`rl-mono text-[10px] font-bold ${
+                  hud.reloading
+                    ? "text-amber-300"
+                    : hud.aimMode === "ads"
+                      ? "text-red-400"
+                      : hud.aimMode === "tactical"
+                        ? "text-sky-300"
+                        : "text-slate-400"
+                }`}
+              >
+                {hud.reloading
+                  ? "换弹中…"
+                  : hud.aimMode === "ads"
+                    ? "精准瞄准"
+                    : hud.aimMode === "tactical"
+                      ? "战术腰射"
+                      : "R 换弹"}
               </span>
             </div>
             <div className="mt-0.5 flex items-baseline justify-end gap-1.5">
@@ -408,7 +425,7 @@ export default function RedlinePage() {
 
             <div className="rl-touch-actions">
               <button type="button" onClick={() => engineRef.current?.toggleAds()} className="rl-touch-btn">
-                {hud.ads ? "收镜" : "开镜"}
+                {hud.aimMode === "ads" ? "收镜" : hud.aimMode === "tactical" ? "精准" : "腰射"}
               </button>
               <button type="button" onClick={() => engineRef.current?.triggerDash()} className="rl-touch-btn">
                 滑铲
@@ -490,7 +507,9 @@ export default function RedlinePage() {
 
             <div className="mt-3.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
               <span><strong className="text-slate-200">WASD</strong> 移动</span>
-              <span><strong className="text-slate-200">左键</strong> 开火 / <strong className="text-slate-200">右键</strong> 开镜</span>
+              <span><strong className="text-slate-200">左键</strong> 开火</span>
+              <span><strong className="text-slate-200">右键单击</strong> 精准瞄准 / <strong className="text-slate-200">长按</strong> 战术腰射</span>
+              <span><strong className="text-slate-200">R</strong> 换弹</span>
               <span><strong className="text-slate-200">Shift</strong> 滑铲</span>
               <span><strong className="text-slate-200">Q</strong> 子弹时间</span>
               <span><strong className="text-slate-200">1–3 / 滚轮</strong> 切枪</span>

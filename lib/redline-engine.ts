@@ -12,6 +12,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js"
 import { ensureUv2, RedlineAssetBundle, type WeaponRigInstance } from "./redline-assets"
 import { redlineAudio } from "./redline-audio"
+import { FirstPersonOperatorRig } from "./redline-fp-rig"
 import {
   RedlineHudCanvas,
   type DamageArc,
@@ -32,6 +33,7 @@ import {
   rollPerkOptions,
   WEAPON_ORDER,
   WEAPON_SPECS,
+  type AimMode,
   type ArenaMapDef,
   type BoxBlock,
   type EnemyKind,
@@ -51,7 +53,9 @@ const BASE_FOV = 74
 const GRAVITY = 23
 const JUMP_V = 8.4
 const WALK_SPEED = 7.4
+const TACTICAL_SPEED = 6.2
 const ADS_SPEED = 4.6
+const RMB_HOLD_MS = 210
 const DASH_SPEED = 20.5
 const DASH_DUR = 0.21
 const TOTAL_WAVES = 4
@@ -260,6 +264,7 @@ export class RedlineEngine {
   private weaponPivot = new THREE.Group()
   private weaponModels: Record<WeaponId, THREE.Group>
   private weaponRigs: Partial<Record<WeaponId, WeaponRigInstance>> = {}
+  private fpRig: FirstPersonOperatorRig | null = null
   private rifleBoltMesh: THREE.Mesh | null = null
   private rifleAmmoLedMat: THREE.MeshBasicMaterial | null = null
   private shotgunPumpGroup: THREE.Group | null = null
@@ -297,6 +302,8 @@ export class RedlineEngine {
   private weaponSwayX = 0
   private weaponSwayY = 0
   private boltAnim = 0
+  private boltCycleAnim = 0
+  private boltCycleAudioFired = false
   private pumpAnim = 0
   private swapAnim = 0
   private muzzleFlashTime = 0
@@ -320,7 +327,10 @@ export class RedlineEngine {
   private reloading = false
   private reloadTimer = 0
   private reloadDur = 1.35
-  private ads = false
+  private aimMode: AimMode = "hip"
+  private rmbDown = false
+  private rmbDownAt = 0
+  private rmbWasAdsOnDown = false
   private triggerDown = false
   private perks: PerkId[] = []
 
@@ -536,6 +546,17 @@ export class RedlineEngine {
     this.rifleAmmoLedMat = null
     this.shotgunPumpGroup = null
     this.railCoreMat = null
+
+    // 基于已缓存的 Soldier.glb 构建第一人称自身躯干双腿 + 相机空间双臂二骨 IK 托枪模型
+    const soldierGltf = this.assets.getSoldierGltf()
+    if (soldierGltf && !this.fpRig) {
+      this.fpRig = new FirstPersonOperatorRig(soldierGltf)
+      this.scene.add(this.fpRig.bodyGroup)
+      this.camera.add(this.fpRig.armsGroup)
+      this.fpRig.bodyGroup.visible = false
+      this.fpRig.armsGroup.visible = false
+    }
+
     this.syncWeaponVisibility()
   }
 
@@ -645,7 +666,10 @@ export class RedlineEngine {
     this.weapon = "rifle"
     this.refillAllAmmo()
     this.reloading = false
-    this.ads = false
+    this.aimMode = "hip"
+    this.rmbDown = false
+    this.boltCycleAnim = 0
+    this.pumpAnim = 0
     this.triggerDown = false
     this.syncWeaponVisibility()
 
@@ -681,7 +705,8 @@ export class RedlineEngine {
     if (this.phase !== "playing") return
     this.phase = "paused"
     this.triggerDown = false
-    this.ads = false
+    this.aimMode = "hip"
+    this.rmbDown = false
     this.keys.clear()
     this.exitPointerLock()
     this.emitHud()
@@ -691,7 +716,8 @@ export class RedlineEngine {
     this.clearDynamic()
     this.phase = "title"
     this.triggerDown = false
-    this.ads = false
+    this.aimMode = "hip"
+    this.rmbDown = false
     this.keys.clear()
     this.exitPointerLock()
     this.emitHud()
@@ -727,6 +753,9 @@ export class RedlineEngine {
     this.weapon = id
     this.reloading = false
     this.reloadTimer = 0
+    this.boltCycleAnim = 0
+    this.pumpAnim = 0
+    if (this.aimMode === "ads") this.aimMode = "hip"
     this.swapAnim = 1.0
     this.syncWeaponVisibility()
     redlineAudio.playSwap()
@@ -744,6 +773,8 @@ export class RedlineEngine {
     const cap = this.getMagSize(this.weapon)
     if (this.ammoMap[this.weapon] >= cap) return
     this.reloading = true
+    this.aimMode = "hip"
+    this.rmbDown = false
     const speedMult = this.hasPerk("fast_hands") ? 0.65 : 1.0
     this.reloadDur = WEAPON_SPECS[this.weapon].reloadTime * speedMult
     this.reloadTimer = this.reloadDur
@@ -764,6 +795,7 @@ export class RedlineEngine {
     }
     this.dashTimer = DASH_DUR
     this.invulnTimer = 0.28
+    if (this.aimMode === "ads") this.aimMode = "hip"
     this.dashCooldown = this.hasPerk("dash_reload") ? 1.15 : 1.65
     if (this.hasPerk("dash_reload")) {
       this.ammoMap[this.weapon] = this.getMagSize(this.weapon)
@@ -792,7 +824,8 @@ export class RedlineEngine {
 
   addTouchLook(dx: number, dy: number): void {
     if (this.phase !== "playing") return
-    const sens = 0.0044 * this.sensitivity * (this.ads ? 0.55 : 1)
+    const aimMul = this.aimMode === "ads" ? 0.52 : this.aimMode === "tactical" ? 0.78 : 1
+    const sens = 0.0044 * this.sensitivity * aimMul
     this.yaw -= dx * sens
     this.pitch = clamp(this.pitch - dy * sens, -1.32, 1.32)
   }
@@ -805,8 +838,8 @@ export class RedlineEngine {
   }
 
   toggleAds(): void {
-    if (this.phase !== "playing") return
-    this.ads = !this.ads
+    if (this.phase !== "playing" || this.reloading) return
+    this.aimMode = this.aimMode === "hip" ? "tactical" : this.aimMode === "tactical" ? "ads" : "hip"
     this.emitHud()
   }
 
@@ -1169,6 +1202,38 @@ export class RedlineEngine {
     }
   }
 
+  /** 安全刷怪点查找：严格校验墙界、全部实心掩体/立柱/平台以及在场敌兵，杜绝刷进墙体！ */
+  private findSafeSpawnPoint(prefX: number, prefZ: number, radius: number): [number, number] {
+    const m = this.mapDef
+    const margin = radius + 0.45
+    const isClear = (x: number, z: number) => {
+      if (Math.abs(x) > m.halfW - margin - 0.5 || Math.abs(z) > m.halfD - margin - 0.5) return false
+      if (this.pointInsideSolidBlock(x, z, margin)) return false
+      for (const e of this.enemies) {
+        if (e.alive && Math.hypot(e.x - x, e.z - z) < radius + 0.85) return false
+      }
+      return true
+    }
+
+    // 先在目标点周围小幅随机尝试
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const jitter = attempt === 0 ? 0 : 1.1
+      const cx = prefX + (Math.random() - 0.5) * jitter * 2
+      const cz = prefZ + (Math.random() - 0.5) * jitter * 2
+      if (isClear(cx, cz)) return [cx, cz]
+    }
+    // 若附近拥挤或贴墙，按同心圆向外螺旋搜寻绝对安全空地
+    for (let dist = 1.6; dist <= 10; dist += 1.4) {
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2
+        const cx = prefX + Math.cos(ang) * dist
+        const cz = prefZ + Math.sin(ang) * dist
+        if (isClear(cx, cz)) return [cx, cz]
+      }
+    }
+    return [prefX, prefZ]
+  }
+
   private spawnEnemy(kind: EnemyKind): void {
     const spec = ENEMY_SPECS[kind]
     const spawns = this.mapDef.enemySpawns
@@ -1178,8 +1243,7 @@ export class RedlineEngine {
       return db - da
     })
     const pick = sortedSpawns[Math.floor(Math.random() * Math.min(4, sortedSpawns.length))]
-    const sx = pick[0] + (Math.random() - 0.5) * 2.2
-    const sz = pick[2] + (Math.random() - 0.5) * 2.2
+    const [sx, sz] = this.findSafeSpawnPoint(pick[0], pick[2], spec.bodyRadius)
 
     // 优先使用 Mixamo 高精骨骼蒙皮士兵（带 Run/Walk/Idle 动作捕捉 + 右手真枪挂载！）
     const soldier = this.assets.ready ? this.assets.createSoldierInstance(kind) : null
@@ -1310,19 +1374,32 @@ export class RedlineEngine {
       this.camera.position.set(Math.sin(a) * r, 5.4, Math.cos(a) * r)
       this.camera.lookAt(0, 1.8, -2)
       this.weaponPivot.visible = false
+      if (this.fpRig) {
+        this.fpRig.bodyGroup.visible = false
+        this.fpRig.armsGroup.visible = false
+      }
       this.hudCanvas.render({
-        active: false, weapon: this.weapon, ads: false, spreadPx: 8, reloading: false, reloadProgress: 0,
+        active: false, weapon: this.weapon, ads: false, aimMode: "hip", spreadPx: 8, reloading: false, reloadProgress: 0,
         hitMarkerLife: 0, hitMarkerCrit: false, headshotBannerLife: 0, hurtFlash: 0, focusActive: false,
         hpRatio: 1, arcs: [], popups: [], streak: null, enemyBars: [], radar: null,
       })
       return
     }
 
-    // AWP 开镜进入光学黑圈狙击镜时隐藏枪身避免挡镜
-    this.weaponPivot.visible = !(this.weapon === "railgun" && this.ads)
+    // AWP 开镜进入光学黑圈狙击镜时隐藏枪身与手臂避免挡镜
+    const showFpWeapon = !(this.weapon === "railgun" && this.aimMode === "ads")
+    this.weaponPivot.visible = showFpWeapon
     if (this.phase === "paused" || this.phase === "perk") {
       this.updateHudOverlayOnly()
       return
+    }
+
+    // 右键长按判定：按住超过 RMB_HOLD_MS 自动切入「战术腰射」，松开恢复常规腰射！
+    if (this.rmbDown && !this.reloading && performance.now() - this.rmbDownAt >= RMB_HOLD_MS) {
+      if (this.aimMode !== "tactical") {
+        this.aimMode = "tactical"
+        this.emitHud()
+      }
     }
 
     if (this.hitStop > 0) {
@@ -1370,7 +1447,8 @@ export class RedlineEngine {
         redlineAudio.playWaveClear()
         this.phase = "perk"
         this.triggerDown = false
-        this.ads = false
+        this.aimMode = "hip"
+        this.rmbDown = false
         this.keys.clear()
         this.exitPointerLock()
         this.cb.onPerkChoices(rollPerkOptions(this.perks))
@@ -1423,7 +1501,7 @@ export class RedlineEngine {
       this.pvx = this.dashDirX * DASH_SPEED
       this.pvz = this.dashDirZ * DASH_SPEED
     } else {
-      const targetSpd = this.ads ? ADS_SPEED : WALK_SPEED
+      const targetSpd = this.aimMode === "ads" ? ADS_SPEED : this.aimMode === "tactical" ? TACTICAL_SPEED : WALK_SPEED
       const tx = move.x * targetSpd
       const tz = move.z * targetSpd
       const accel = this.grounded ? 16 : 4.2
@@ -1469,16 +1547,21 @@ export class RedlineEngine {
 
     const hSpeed = Math.hypot(this.pvx, this.pvz)
     if (this.grounded && hSpeed > 1.2) {
-      this.walkBob += dt * (this.ads ? 6.5 : 10.2)
-      this.stepAccum += dt * (this.ads ? 1.8 : 2.9)
+      this.walkBob += dt * (this.aimMode === "ads" ? 6.5 : this.aimMode === "tactical" ? 8.2 : 10.2)
+      this.stepAccum += dt * (this.aimMode === "ads" ? 1.8 : 2.9)
       if (this.stepAccum >= 1) {
         this.stepAccum = 0
         redlineAudio.playFootstep(false)
       }
     }
-    const bobY = this.grounded && hSpeed > 0.6 ? Math.sin(this.walkBob) * (this.ads ? 0.015 : 0.042) : 0
+    const bobY = this.grounded && hSpeed > 0.6 ? Math.sin(this.walkBob) * (this.aimMode === "ads" ? 0.015 : this.aimMode === "tactical" ? 0.025 : 0.042) : 0
 
-    const targetFov = this.ads ? WEAPON_SPECS[this.weapon].adsFov : (this.dashTimer > 0 || (!this.grounded && this.pvy > 4) ? BASE_FOV + 8 : BASE_FOV)
+    const targetFov =
+      this.aimMode === "ads"
+        ? WEAPON_SPECS[this.weapon].adsFov
+        : this.aimMode === "tactical"
+          ? 63
+          : (this.dashTimer > 0 || (!this.grounded && this.pvy > 4) ? BASE_FOV + 8 : BASE_FOV)
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, 14 * dt)
       this.camera.updateProjectionMatrix()
@@ -1488,6 +1571,9 @@ export class RedlineEngine {
     const shY = this.camShake > 0 ? (Math.random() - 0.5) * this.camShake * 0.14 : 0
     this.camera.position.set(this.px + shX, this.py + EYE_H + bobY - this.landDip + shY, this.pz)
     this.camera.rotation.set(clamp(this.pitch + this.recoilPitch, -1.42, 1.42), this.yaw, this.camRoll)
+
+    // 同步玩家自身躯干与双腿模型（低头可见战靴与步态，地面同步投射阴影！）
+    this.fpRig?.updateBody(dt, this.px, this.py, this.pz, this.yaw, hSpeed, true)
   }
 
   private resolvePlayerCollision(nx: number, ny: number, nz: number): { x: number; y: number; z: number; grounded: boolean } {
@@ -1547,9 +1633,16 @@ export class RedlineEngine {
       }
     }
     if (this.pumpAnim > 0) {
-      this.pumpAnim = Math.max(0, this.pumpAnim - dt * 3.6)
+      this.pumpAnim = Math.max(0, this.pumpAnim - dt * 2.8)
       if (this.shotgunPumpGroup) {
         this.shotgunPumpGroup.position.z = -0.45 + Math.sin(this.pumpAnim * Math.PI) * 0.12
+      }
+    }
+    if (this.boltCycleAnim > 0) {
+      this.boltCycleAnim = Math.max(0, this.boltCycleAnim - dt * 1.45)
+      if (!this.boltCycleAudioFired && this.boltCycleAnim < 0.68) {
+        this.boltCycleAudioFired = true
+        redlineAudio.playBoltRack()
       }
     }
 
@@ -1577,27 +1670,61 @@ export class RedlineEngine {
     }
 
     const rig = this.weaponRigs[this.weapon]
-    const hip = rig ? rig.hipPos : ([0.225, -0.185, -0.39] as [number, number, number])
-    const adsPos = rig ? rig.adsPos : ([0, -0.106, -0.31] as [number, number, number])
-    const targetX = this.ads ? adsPos[0] : hip[0]
-    const targetY = this.ads ? adsPos[1] : hip[1]
-    const targetZ = this.ads ? adsPos[2] : hip[2]
-    const targetRotY = this.ads ? 0 : (rig ? rig.hipRotY : 0.065)
+    const hip = rig ? rig.hipPos : ([0.21, -0.2, -0.37] as [number, number, number])
+    const adsPos = rig ? rig.adsPos : ([0, -0.146, -0.29] as [number, number, number])
+    const isAds = this.aimMode === "ads"
+    const isTac = this.aimMode === "tactical"
 
-    // 呼吸微晃 + 步行摇摆 + 甩枪惯性（现代 AAA FPS 手感关键！）
-    const breathY = Math.sin(this.time * 1.8) * (this.ads ? 0.0008 : 0.0032)
-    const bobX = Math.cos(this.walkBob * 0.5) * (this.ads ? 0.0016 : 0.01)
-    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (this.ads ? 0.0016 : 0.009)
-    const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDur) * Math.PI) * 0.18 : 0
+    // 三态持枪位姿：常规腰射 / 战术腰射（内收微倾压枪） / 精准瞄准（中轴铁瞄/狙击镜）
+    const targetX = isAds ? adsPos[0] : isTac ? hip[0] * 0.56 : hip[0]
+    const targetY = isAds ? adsPos[1] : isTac ? hip[1] + 0.032 : hip[1]
+    const targetZ = isAds ? adsPos[2] : isTac ? hip[2] + 0.035 : hip[2]
+    const targetRotY = isAds ? 0 : isTac ? 0.025 : (rig ? rig.hipRotY : 0.055)
+    const targetCantZ = isTac && !this.reloading ? 0.27 : 0
+
+    // 计算换弹多阶段编排 / 泵动 / AWP 拉栓姿态偏移，并播放精准机械节点音效
+    const reloadProgress = this.reloading ? clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDur), 0, 1) : 0
+    const actionPose = this.fpRig
+      ? this.fpRig.computeWeaponActionPose(this.weapon, this.reloading, reloadProgress, this.pumpAnim, this.boltCycleAnim)
+      : null
+    if (actionPose?.audioCue === "magOut") redlineAudio.playMagOut()
+    else if (actionPose?.audioCue === "magIn") redlineAudio.playMagIn()
+    else if (actionPose?.audioCue === "shellInsert") redlineAudio.playShellInsert()
+    else if (actionPose?.audioCue === "boltRack") redlineAudio.playBoltRack()
+
+    const breathY = Math.sin(this.time * 1.8) * (isAds ? 0.0008 : isTac ? 0.0018 : 0.0032)
+    const bobX = Math.cos(this.walkBob * 0.5) * (isAds ? 0.0016 : isTac ? 0.005 : 0.01)
+    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (isAds ? 0.0016 : isTac ? 0.0045 : 0.009)
+    const fallbackReloadDip = !this.fpRig && this.reloading ? Math.sin(reloadProgress * Math.PI) * 0.18 : 0
     const swapDip = this.swapAnim * 0.24
-    const swayMul = this.ads ? 0.22 : 1.0
+    const swayMul = isAds ? 0.22 : isTac ? 0.55 : 1.0
 
-    this.weaponPivot.position.x += (targetX + bobX + this.weaponSwayX * swayMul - this.weaponPivot.position.x) * Math.min(1, 16 * dt)
-    this.weaponPivot.position.y += (targetY + breathY - bobY + this.weaponSwayY * swayMul - reloadDip - swapDip - this.weaponPivot.position.y) * Math.min(1, 16 * dt)
-    this.weaponPivot.position.z = targetZ + this.weaponKickZ
-    this.weaponPivot.rotation.x = this.weaponKickRot - reloadDip * 1.35 + this.weaponSwayY * 1.4
-    this.weaponPivot.rotation.y += (targetRotY - this.weaponSwayX * 1.8 - this.weaponPivot.rotation.y) * Math.min(1, 15 * dt)
-    this.weaponPivot.rotation.z = (this.reloading ? 0.42 : 0) - this.weaponSwayX * 1.2
+    const exPosX = actionPose ? actionPose.extraPos.x : 0
+    const exPosY = actionPose ? actionPose.extraPos.y : 0
+    const exPosZ = actionPose ? actionPose.extraPos.z : 0
+    const exRotX = actionPose ? actionPose.extraRot.x : 0
+    const exRotY = actionPose ? actionPose.extraRot.y : 0
+    const exRotZ = actionPose ? actionPose.extraRot.z : 0
+
+    this.weaponPivot.position.x += (targetX + exPosX + bobX + this.weaponSwayX * swayMul - this.weaponPivot.position.x) * Math.min(1, 16 * dt)
+    this.weaponPivot.position.y += (targetY + exPosY + breathY - bobY + this.weaponSwayY * swayMul - fallbackReloadDip - swapDip - this.weaponPivot.position.y) * Math.min(1, 16 * dt)
+    this.weaponPivot.position.z = targetZ + exPosZ + this.weaponKickZ
+    this.weaponPivot.rotation.x = this.weaponKickRot + exRotX - fallbackReloadDip * 1.35 + this.weaponSwayY * 1.4
+    this.weaponPivot.rotation.y += (targetRotY + exRotY - this.weaponSwayX * 1.8 - this.weaponPivot.rotation.y) * Math.min(1, 15 * dt)
+    this.weaponPivot.rotation.z += (targetCantZ + exRotZ + (!this.fpRig && this.reloading ? 0.42 : 0) - this.weaponSwayX * 1.2 - this.weaponPivot.rotation.z) * Math.min(1, 15 * dt)
+
+    // 求解第一人称双臂二骨解析 IK：让双手装甲手套精准托握护木、握把，并执行换弹/泵动/拉栓动作！
+    const showArms = !(this.weapon === "railgun" && isAds)
+    this.fpRig?.solveArmsIK(
+      this.camera,
+      this.weaponPivot,
+      this.weapon,
+      showArms,
+      this.reloading,
+      reloadProgress,
+      this.pumpAnim,
+      this.boltCycleAnim,
+    )
 
     const flashY = rig ? rig.muzzleY : (this.weapon === "shotgun" ? 0.042 : 0.026)
     const flashZ = rig ? rig.muzzleZ : (this.weapon === "railgun" ? -0.92 : -0.82)
@@ -1605,13 +1732,13 @@ export class RedlineEngine {
   }
 
   private ejectShellCasing(): void {
-    if (this.weapon === "railgun") return
     if (this.shells.length > 32) return
     const isShot = this.weapon === "shotgun"
     const m = new THREE.Mesh(this.shellGeo, isShot ? this.mats.accentCrimson : this.mats.brassShell)
     if (isShot) m.scale.set(1.55, 1.35, 1.55)
 
-    const portLocal = new THREE.Vector3(this.ads ? 0.06 : 0.29, this.ads ? -0.11 : -0.18, -0.42)
+    const isAds = this.aimMode === "ads"
+    const portLocal = new THREE.Vector3(isAds ? 0.06 : 0.27, isAds ? -0.11 : -0.18, -0.38)
     const worldPos = portLocal.applyMatrix4(this.camera.matrixWorld)
     m.position.copy(worldPos)
 
@@ -1646,9 +1773,10 @@ export class RedlineEngine {
     const focusRate = this.focusActive && this.hasPerk("focus_surge") ? 0.8 : 1.0
     this.fireCooldown = spec.fireInterval * focusRate
 
-    this.recoilPitch = Math.min(0.24, this.recoilPitch + spec.recoilKick * (this.ads ? 0.65 : 1))
-    this.weaponKickZ = this.weapon === "shotgun" ? 0.11 : this.weapon === "railgun" ? 0.13 : 0.055
-    this.weaponKickRot = spec.recoilKick * 2.2
+    const recoilMul = this.aimMode === "ads" ? 0.62 : this.aimMode === "tactical" ? 0.78 : 1.0
+    this.recoilPitch = Math.min(0.24, this.recoilPitch + spec.recoilKick * recoilMul)
+    this.weaponKickZ = this.weapon === "shotgun" ? 0.105 : this.weapon === "railgun" ? 0.12 : 0.052
+    this.weaponKickRot = spec.recoilKick * 2.1
     this.muzzleFlashTime = 0.045
     if (this.weapon === "rifle") {
       this.boltAnim = 1.0
@@ -1656,6 +1784,8 @@ export class RedlineEngine {
       this.pumpAnim = 1.0
       this.camShake = Math.max(this.camShake, 0.35)
     } else if (this.weapon === "railgun") {
+      this.boltCycleAnim = 1.0
+      this.boltCycleAudioFired = false
       this.camShake = Math.max(this.camShake, 0.45)
     }
     this.ejectShellCasing()
@@ -1664,7 +1794,12 @@ export class RedlineEngine {
     else if (this.weapon === "shotgun") redlineAudio.playShotgun(this.focusActive)
     else redlineAudio.playRailgun(this.focusActive)
 
-    const spread = this.ads ? spec.adsSpread : spec.hipSpread
+    const spread =
+      this.aimMode === "ads"
+        ? spec.adsSpread
+        : this.aimMode === "tactical"
+          ? spec.hipSpread * 0.45
+          : spec.hipSpread
     const dmgScale = (this.hasPerk("tungsten_slug") ? 1.22 : 1.0) * (this.focusActive && this.hasPerk("focus_surge") ? 1.2 : 1.0)
     const headBoost = this.hasPerk("hollow_point") ? 1.35 : 1.0
 
@@ -1672,7 +1807,7 @@ export class RedlineEngine {
     let anyHead = false
 
     const origin = this.scratchRayOrig.copy(this.camera.position)
-    const muzzleWorld = new THREE.Vector3(this.ads ? 0 : 0.2, -0.14, -0.95).applyMatrix4(this.camera.matrixWorld)
+    const muzzleWorld = new THREE.Vector3(this.aimMode === "ads" ? 0 : 0.2, -0.14, -0.92).applyMatrix4(this.camera.matrixWorld)
     // 真实枪口硝烟升腾
     this.spawnSmokePuff(muzzleWorld, 0.34, 0.55)
 
@@ -2027,13 +2162,31 @@ export class RedlineEngine {
       let moved = false
       if (ml > 0.01) {
         const spd = spec.speed
-        const nx = clamp(e.x + (moveX / ml) * spd * dt, -m.halfW + 1, m.halfW - 1)
-        const nz = clamp(e.z + (moveZ / ml) * spd * dt, -m.halfD + 1, m.halfD - 1)
-        if (!this.pointInsideSolidBlock(nx, nz, spec.bodyRadius)) {
-          e.x = nx
-          e.z = nz
+        const rawX = e.x + (moveX / ml) * spd * dt
+        const rawZ = e.z + (moveZ / ml) * spd * dt
+        // 敌兵防重叠软分离力（避免士兵叠成一团）
+        let sepX = 0
+        let sepZ = 0
+        for (const other of this.enemies) {
+          if (!other.alive || other.id === e.id) continue
+          const odx = e.x - other.x
+          const odz = e.z - other.z
+          const od = Math.hypot(odx, odz)
+          const minD = spec.bodyRadius + ENEMY_SPECS[other.kind].bodyRadius + 0.35
+          if (od > 0.001 && od < minD) {
+            const push = ((minD - od) / minD) * 2.4 * dt
+            sepX += (odx / od) * push
+            sepZ += (odz / od) * push
+          }
+        }
+        const resolved = this.resolveEnemyXZ(rawX + sepX, rawZ + sepZ, spec.bodyRadius + 0.14)
+        const stepMoved = Math.hypot(resolved.x - e.x, resolved.z - e.z)
+        if (stepMoved > 0.003) {
+          e.x = resolved.x
+          e.z = resolved.z
           moved = true
-        } else {
+        }
+        if (resolved.blocked) {
           e.strafeDir = -e.strafeDir
         }
         e.walkPhase += dt * spd * 1.7
@@ -2107,9 +2260,38 @@ export class RedlineEngine {
     }
   }
 
+  /** 敌兵 AABB 最小穿透推离 + 墙面滑动碰撞（严禁任何敌兵卡进或穿入墙/柱/台体！） */
+  private resolveEnemyXZ(nx: number, nz: number, r: number): { x: number; z: number; blocked: boolean } {
+    const m = this.mapDef
+    let x = clamp(nx, -m.halfW + r + 0.15, m.halfW - r - 0.15)
+    let z = clamp(nz, -m.halfD + r + 0.15, m.halfD - r - 0.15)
+    let blocked = x !== nx || z !== nz
+
+    for (const b of m.blocks) {
+      if (b.h < 0.4) continue
+      const minX = b.x - b.w / 2 - r
+      const maxX = b.x + b.w / 2 + r
+      const minZ = b.z - b.d / 2 - r
+      const maxZ = b.z + b.d / 2 + r
+      if (x > minX && x < maxX && z > minZ && z < maxZ) {
+        blocked = true
+        const penL = Math.abs(x - minX)
+        const penR = Math.abs(maxX - x)
+        const penF = Math.abs(z - minZ)
+        const penB = Math.abs(maxZ - z)
+        const minP = Math.min(penL, penR, penF, penB)
+        if (minP === penL) x = minX
+        else if (minP === penR) x = maxX
+        else if (minP === penF) z = minZ
+        else z = maxZ
+      }
+    }
+    return { x, z, blocked }
+  }
+
   private pointInsideSolidBlock(x: number, z: number, r: number): boolean {
     for (const b of this.mapDef.blocks) {
-      if (b.h < 0.8) continue
+      if (b.h < 0.4) continue
       if (x > b.x - b.w / 2 - r && x < b.x + b.w / 2 + r && z > b.z - b.d / 2 - r && z < b.z + b.d / 2 + r) {
         return true
       }
@@ -2239,7 +2421,8 @@ export class RedlineEngine {
     if (this.hp <= 0) {
       this.phase = "gameover"
       this.triggerDown = false
-      this.ads = false
+      this.aimMode = "hip"
+      this.rmbDown = false
       this.exitPointerLock()
       this.persistRun(true, false)
       this.emitHud()
@@ -2482,7 +2665,13 @@ export class RedlineEngine {
   private updateHudOverlayOnly(): void {
     const spec = WEAPON_SPECS[this.weapon]
     const moveSpd = Math.hypot(this.pvx, this.pvz)
-    const spreadRad = (this.ads ? spec.adsSpread : spec.hipSpread) + moveSpd * 0.0014 + this.recoilPitch * 0.16
+    const baseSpread =
+      this.aimMode === "ads"
+        ? spec.adsSpread
+        : this.aimMode === "tactical"
+          ? spec.hipSpread * 0.45
+          : spec.hipSpread
+    const spreadRad = baseSpread + moveSpd * 0.0014 + this.recoilPitch * 0.16
 
     // 投影受损敌兵头顶微型血条
     const rect = this.webglCanvas.getBoundingClientRect()
@@ -2501,7 +2690,8 @@ export class RedlineEngine {
     this.hudCanvas.render({
       active: this.phase === "playing",
       weapon: this.weapon,
-      ads: this.ads,
+      ads: this.aimMode === "ads",
+      aimMode: this.aimMode,
       spreadPx: 6 + spreadRad * 540,
       reloading: this.reloading,
       reloadProgress: this.reloading ? 1 - this.reloadTimer / Math.max(0.01, this.reloadDur) : 0,
@@ -2594,7 +2784,8 @@ export class RedlineEngine {
       magSize: this.getMagSize(this.weapon),
       reloading: this.reloading,
       reloadProgress: this.reloading ? 1 - this.reloadTimer / Math.max(0.01, this.reloadDur) : 0,
-      ads: this.ads,
+      ads: this.aimMode === "ads",
+      aimMode: this.aimMode,
       combo: this.combo,
       kills: this.kills,
       headshots: this.headshots,
@@ -2649,7 +2840,8 @@ export class RedlineEngine {
   private onMouseMove = (e: MouseEvent) => {
     if (this.phase !== "playing") return
     if (this.pointerLocked) {
-      const sens = 0.0022 * this.sensitivity * (this.ads ? 0.52 : 1)
+      const aimMul = this.aimMode === "ads" ? 0.5 : this.aimMode === "tactical" ? 0.78 : 1
+      const sens = 0.0022 * this.sensitivity * aimMul
       this.yaw -= e.movementX * sens
       this.pitch = clamp(this.pitch - e.movementY * sens, -1.35, 1.35)
       this.weaponSwayX = clamp(this.weaponSwayX - e.movementX * 0.00028, -0.028, 0.028)
@@ -2676,16 +2868,28 @@ export class RedlineEngine {
       this.triggerDown = true
       this.tryFire()
     } else if (e.button === 2) {
-      this.ads = true
-      this.emitHud()
+      if (this.reloading) return
+      this.rmbDown = true
+      this.rmbDownAt = performance.now()
+      this.rmbWasAdsOnDown = this.aimMode === "ads"
     }
   }
 
   private onMouseUp = (e: MouseEvent) => {
     this.dragLookActive = false
-    if (e.button === 0) this.triggerDown = false
-    else if (e.button === 2) {
-      this.ads = false
+    if (e.button === 0) {
+      this.triggerDown = false
+    } else if (e.button === 2 && this.rmbDown) {
+      const heldMs = performance.now() - this.rmbDownAt
+      this.rmbDown = false
+      if (this.phase !== "playing" || this.reloading) return
+      if (heldMs < RMB_HOLD_MS) {
+        // 单击右键：切换锁定「精准瞄准 (ADS)」，无需持续按住！
+        this.aimMode = this.rmbWasAdsOnDown ? "hip" : "ads"
+      } else {
+        // 长按右键松开：从「战术腰射」平滑回归常规腰射
+        this.aimMode = "hip"
+      }
       this.emitHud()
     }
   }

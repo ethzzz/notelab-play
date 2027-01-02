@@ -1,7 +1,7 @@
 // 《赤线突击》零 React 开销 2D 矢量战术叠加层
 // 包含：360° 随视角旋转战术小地图雷达、受损敌兵投影血条、多杀/空杀/油桶连爆横幅、动态准星、爆头双 ×、360° 受击弧与飘字。
 
-import type { EnemyKind, WeaponId } from "./redline-types"
+import type { AimMode, EnemyKind, WeaponId } from "./redline-types"
 
 export interface DamageArc {
   /** 攻击来源相对于当前视角的方位角（弧度：0=正前，π/2=右，-π/2=左，π=正后） */
@@ -53,6 +53,7 @@ export interface HudCanvasFrame {
   active: boolean
   weapon: WeaponId
   ads: boolean
+  aimMode: AimMode
   spreadPx: number
   reloading: boolean
   reloadProgress: number
@@ -252,7 +253,7 @@ export class RedlineHudCanvas {
         ctx.arc(cx, cy, sr, 0, Math.PI * 2)
         ctx.stroke()
       } else {
-        const len = f.ads ? 7 : 10
+        const len = f.ads ? 7 : f.aimMode === "tactical" ? 8.5 : 10
         const segs: Array<[number, number, number, number]> = [
           [cx - gap - len, cy, cx - gap, cy],
           [cx + gap, cy, cx + gap + len, cy],
@@ -265,16 +266,30 @@ export class RedlineHudCanvas {
         for (const [x1, y1, x2, y2] of segs) {
           ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
         }
-        ctx.strokeStyle = f.focusActive ? "#fde047" : "#ffffff"
+        ctx.strokeStyle = f.focusActive ? "#fde047" : f.aimMode === "tactical" ? "#38bdf8" : "#ffffff"
         ctx.lineWidth = 1.7
         for (const [x1, y1, x2, y2] of segs) {
           ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
         }
+
+        // 战术腰射（长按右键）专属斜向稳枪定位角标
+        if (f.aimMode === "tactical") {
+          const br = gap + 12
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.78)"
+          ctx.lineWidth = 1.5
+          for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+            ctx.beginPath()
+            ctx.moveTo(cx + sx * br, cy + sy * (br - 5))
+            ctx.lineTo(cx + sx * br, cy + sy * br)
+            ctx.lineTo(cx + sx * (br - 5), cy + sy * br)
+            ctx.stroke()
+          }
+        }
       }
 
-      ctx.fillStyle = f.ads ? "#ef4444" : "#ffffff"
+      ctx.fillStyle = f.ads ? "#ef4444" : f.aimMode === "tactical" ? "#38bdf8" : "#ffffff"
       ctx.beginPath()
-      ctx.arc(cx, cy, f.ads ? 2.2 : 1.7, 0, Math.PI * 2)
+      ctx.arc(cx, cy, f.ads ? 2.2 : 1.9, 0, Math.PI * 2)
       ctx.fill()
     }
 

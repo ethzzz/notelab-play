@@ -178,9 +178,67 @@ class RedlineAudio {
     o.stop(t + 0.2)
   }
 
-  /** 换弹：卸匣 + 插匣双响 */
+  /** 换弹：卸匣 + 插匣 + 塞霰弹 + 拉枪机/拉栓拟真机械音效 */
   playReloadStart(): void {
     this.noiseBurst(0.045, 2200, 3.0, 0.09)
+  }
+
+  playMagOut(): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    o.type = "triangle"
+    o.frequency.setValueAtTime(420, t)
+    o.frequency.exponentialRampToValueAtTime(190, t + 0.075)
+    g.gain.setValueAtTime(0.11, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.08)
+    o.connect(g).connect(ctx.destination)
+    o.start(t)
+    o.stop(t + 0.09)
+    this.noiseBurst(0.06, 1900, 2.6, 0.1)
+  }
+
+  playMagIn(): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    o.type = "triangle"
+    o.frequency.setValueAtTime(210, t)
+    o.frequency.exponentialRampToValueAtTime(520, t + 0.055)
+    g.gain.setValueAtTime(0.16, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.065)
+    o.connect(g).connect(ctx.destination)
+    o.start(t)
+    o.stop(t + 0.075)
+    this.noiseBurst(0.045, 2600, 3.2, 0.13)
+  }
+
+  playShellInsert(): void {
+    const ctx = this.ready()
+    if (!ctx) return
+    const t = ctx.currentTime
+    const o = ctx.createOscillator()
+    const g = ctx.createGain()
+    o.type = "sine"
+    o.frequency.setValueAtTime(640, t)
+    o.frequency.exponentialRampToValueAtTime(290, t + 0.048)
+    g.gain.setValueAtTime(0.12, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055)
+    o.connect(g).connect(ctx.destination)
+    o.start(t)
+    o.stop(t + 0.06)
+    this.noiseBurst(0.032, 3100, 3.8, 0.085)
+  }
+
+  playBoltRack(): void {
+    this.noiseBurst(0.04, 2900, 3.4, 0.11)
+    setTimeout(() => {
+      this.noiseBurst(0.045, 3600, 3.8, 0.12)
+    }, 95)
   }
 
   playReloadDone(): void {
