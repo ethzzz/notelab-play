@@ -1,7 +1,7 @@
 // 《赤线突击》（Redline Breach）Three.js 3D 第一人称单机 FPS 引擎
-// - 日光粗野主义 3D 立体建筑竞技场（二层制高点 / 实时方向日光阴影 / 弹射跳板 / 爆破油桶 / 战地补给）；
-// - 3 把拉丝枪钢贴图 3D 第一人称手持枪械（含物理抛壳、霰弹泵动拉栓、开镜、后坐力与换弹动画）；
-// - 4 类机械战兵 + 赤铁霸主首领、独立爆头判定、受损敌兵投影血条、360° 旋转小地图雷达与多杀播报。
+// - 日光粗野主义 PBR 建筑竞技场（NormalMap 清水混凝土 / 天窗采光格栅 / 踢脚钢线 / 跳板 / 爆破油桶 / 战地补给）；
+// - 3 把零方块化倒角 CNC + 车削枪管 3D 第一人称武器（三点视图棚灯、枪机往复回膛、泵动左手联动、全息透光瞄具与物理抛壳）；
+// - 4 类多关节机械战兵 + 赤铁霸主首领、独立爆头判定、受损敌兵投影血条、360° 旋转小地图雷达与多杀播报。
 
 import * as THREE from "three"
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js"
@@ -13,13 +13,14 @@ import {
   type ScreenPopup,
   type StreakBanner,
 } from "./redline-hud-canvas"
+import { ARENA_MAPS } from "./redline-maps"
 import {
-  ARENA_MAPS,
-  makeBarrelTexture,
-  makeConcreteTexture,
-  makeGunmetalTexture,
-  makePanelTexture,
-} from "./redline-maps"
+  buildEnemyRig,
+  buildViewmodelRailgun,
+  buildViewmodelRifle,
+  buildViewmodelShotgun,
+} from "./redline-models"
+import { createRedlineMaterials, type RedlineMaterials } from "./redline-textures"
 import {
   ENEMY_SPECS,
   rollPerkOptions,
@@ -98,10 +99,11 @@ interface EnemyUnit {
   id: number
   kind: EnemyKind
   group: THREE.Group
-  legL: THREE.Mesh
-  legR: THREE.Mesh
+  legL: THREE.Group
+  legR: THREE.Group
   headMesh: THREE.Mesh
   visorMesh: THREE.Mesh
+  haloRing: THREE.Mesh | null
   flashMats: THREE.MeshStandardMaterial[]
   laserLine: THREE.Line
   x: number
@@ -230,8 +232,11 @@ export class RedlineEngine {
   private dynamicGroup = new THREE.Group()
   private weaponPivot = new THREE.Group()
   private weaponModels: Record<WeaponId, THREE.Group>
-  private shotgunPumpMesh: THREE.Mesh | null = null
+  private rifleBoltMesh: THREE.Mesh | null = null
   private rifleAmmoLedMat: THREE.MeshBasicMaterial | null = null
+  private shotgunPumpGroup: THREE.Group | null = null
+  private railCoreMat: THREE.MeshBasicMaterial | null = null
+  private vaultReactorRing: THREE.Mesh | null = null
   private muzzleLight: THREE.PointLight
   private muzzleFlashMesh: THREE.Mesh
 
@@ -260,6 +265,7 @@ export class RedlineEngine {
   private stepAccum = 0
   private weaponKickZ = 0
   private weaponKickRot = 0
+  private boltAnim = 0
   private pumpAnim = 0
   private swapAnim = 0
   private muzzleFlashTime = 0
@@ -336,24 +342,13 @@ export class RedlineEngine {
   private savedClearedMaps: MapId[] = []
   private isNewBest = false
 
-  // 共享几何与缓存材质
+  // 共享几何与 PBR 材质工厂
   private shardGeo = new THREE.BoxGeometry(0.16, 0.12, 0.2)
   private shellGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.044, 6)
-  private shellMatBrass = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.22, metalness: 0.92 })
-  private shellMatRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.35 })
   private bulletGeo = new THREE.SphereGeometry(0.13, 8, 8)
   private bulletMatRed = new THREE.MeshBasicMaterial({ color: 0xff4050 })
   private bulletMatAmber = new THREE.MeshBasicMaterial({ color: 0xffb020 })
-  private texConcreteLight: THREE.CanvasTexture
-  private texConcreteDark: THREE.CanvasTexture
-  private texWhitePanel: THREE.CanvasTexture
-  private texRedPanel: THREE.CanvasTexture
-  private texSteelPanel: THREE.CanvasTexture
-  private texCrate: THREE.CanvasTexture
-  private texGunRifle: THREE.CanvasTexture
-  private texGunShotgun: THREE.CanvasTexture
-  private texGunRail: THREE.CanvasTexture
-  private texBarrel: THREE.CanvasTexture
+  private mats: RedlineMaterials
 
   private hudEmitTimer = 0
   private scratchVec = new THREE.Vector3()
@@ -372,12 +367,12 @@ export class RedlineEngine {
     })
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.94
+    this.renderer.toneMappingExposure = 1.04
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.08, 195)
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.06, 195)
     this.camera.rotation.order = "YXZ"
     this.scene.add(this.camera)
     this.scene.add(this.arenaGroup)
@@ -388,23 +383,30 @@ export class RedlineEngine {
     this.scene.environment = envTex
     pmrem.dispose()
 
-    // 预生成建筑、枪钢与油桶程序化贴图
-    this.texConcreteLight = makeConcreteTexture(false)
-    this.texConcreteDark = makeConcreteTexture(true)
-    this.texWhitePanel = makePanelTexture("#edf1f5")
-    this.texRedPanel = makePanelTexture("#c82330", "#18181b")
-    this.texSteelPanel = makePanelTexture("#475261", "#eab308")
-    this.texCrate = makePanelTexture("#b5894f", "#27272a")
-    this.texGunRifle = makeGunmetalTexture("#232832", "#dc2626")
-    this.texGunShotgun = makeGunmetalTexture("#29231f", "#ea580c")
-    this.texGunRail = makeGunmetalTexture("#1b2434", "#38bdf8")
-    this.texBarrel = makeBarrelTexture()
+    // 创建高精度 PBR 材质系统（含切线空间 NormalMap 与 RoughnessMap）
+    this.mats = createRedlineMaterials()
+
+    // 第一人称武器专属三点微棚灯（极短射程 2.3m，仅照亮手持枪械与碳纤手套，不污染场景光影）
+    const vmKey = new THREE.PointLight(0xfff4e6, 2.2, 2.3, 1.5)
+    vmKey.position.set(0.45, 0.42, -0.15)
+    const vmRim = new THREE.PointLight(0xb8dcff, 1.75, 2.1, 1.5)
+    vmRim.position.set(-0.44, 0.24, -0.18)
+    const vmBounce = new THREE.PointLight(0xdbeafe, 0.65, 1.8, 1.5)
+    vmBounce.position.set(0.14, -0.45, -0.45)
+    this.camera.add(vmKey, vmRim, vmBounce)
 
     this.camera.add(this.weaponPivot)
+    const rifleRig = buildViewmodelRifle(this.mats)
+    const shotgunRig = buildViewmodelShotgun(this.mats)
+    const railgunRig = buildViewmodelRailgun(this.mats)
+    this.rifleBoltMesh = rifleRig.boltMesh
+    this.rifleAmmoLedMat = rifleRig.ammoLedMat
+    this.shotgunPumpGroup = shotgunRig.pumpGroup
+    this.railCoreMat = railgunRig.coreMat
     this.weaponModels = {
-      rifle: this.buildRifleModel(),
-      shotgun: this.buildShotgunModel(),
-      railgun: this.buildRailgunModel(),
+      rifle: rifleRig.group,
+      shotgun: shotgunRig.group,
+      railgun: railgunRig.group,
     }
     for (const id of WEAPON_ORDER) {
       this.weaponPivot.add(this.weaponModels[id])
@@ -433,6 +435,7 @@ export class RedlineEngine {
     this.unbindEvents()
     this.exitPointerLock()
     this.clearDynamic()
+    this.mats.dispose()
     this.renderer.dispose()
   }
 
@@ -706,6 +709,7 @@ export class RedlineEngine {
     this.mapDef = ARENA_MAPS[id]
     this.clearGroup(this.arenaGroup)
     this.jumpPads = []
+    this.vaultReactorRing = null
 
     const m = this.mapDef
     const isDark = id === "vault"
@@ -738,9 +742,9 @@ export class RedlineEngine {
     })
     this.arenaGroup.add(new THREE.Mesh(skyGeo, skyMat))
 
-    const hemi = new THREE.HemisphereLight(isDark ? 0x64748b : 0xdbeafe, isDark ? 0x16141c : 0x475569, isDark ? 0.65 : 0.62)
+    const hemi = new THREE.HemisphereLight(isDark ? 0x64748b : 0xdbeafe, isDark ? 0x16141c : 0x475569, isDark ? 0.72 : 0.66)
     this.arenaGroup.add(hemi)
-    const sun = new THREE.DirectionalLight(m.sunColor, isDark ? 1.35 : 1.55)
+    const sun = new THREE.DirectionalLight(m.sunColor, isDark ? 1.4 : 1.62)
     sun.position.set(m.sunPos[0], m.sunPos[1], m.sunPos[2])
     sun.castShadow = true
     sun.shadow.mapSize.set(1024, 1024)
@@ -754,14 +758,8 @@ export class RedlineEngine {
     sun.shadow.bias = -0.0008
     this.arenaGroup.add(sun)
 
-    const floorTex = (isDark ? this.texConcreteDark : this.texConcreteLight).clone()
-    floorTex.needsUpdate = true
-    floorTex.repeat.set(Math.round(m.halfW * 0.65), Math.round(m.halfD * 0.65))
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: isDark ? 0.56 : 0.68,
-      metalness: 0.12,
-    })
+    // PBR 清水混凝土拼接地板（带法线缝隙与粗糙度差异）
+    const floorMat = this.mats.makeFloorMaterial(isDark, Math.round(m.halfW * 0.65), Math.round(m.halfD * 0.65))
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(m.halfW * 2, m.halfD * 2), floorMat)
     floor.rotation.x = -Math.PI / 2
     floor.receiveShadow = true
@@ -780,13 +778,9 @@ export class RedlineEngine {
       this.arenaGroup.add(sideStripe)
     }
 
-    // 围墙 + 内侧腰线
-    const wallMat = new THREE.MeshStandardMaterial({
-      map: isDark ? this.texConcreteDark : this.texWhitePanel,
-      roughness: 0.72,
-      metalness: 0.1,
-    })
-    const trimMat = new THREE.MeshStandardMaterial({ color: m.accentColor, roughness: 0.35, metalness: 0.2 })
+    // 围墙 + 暗钢防撞踢脚线 + 内侧腰线
+    const wallMat = isDark ? this.mats.concreteDark : this.mats.ceramicWhite
+    const trimMat = new THREE.MeshStandardMaterial({ color: m.accentColor, roughness: 0.3, metalness: 0.25 })
     const wallSpecs: Array<[number, number, number, number, number, number]> = [
       [0, m.wallH / 2, -m.halfD - 0.5, m.halfW * 2 + 2, m.wallH, 1],
       [0, m.wallH / 2, m.halfD + 0.5, m.halfW * 2 + 2, m.wallH, 1],
@@ -800,34 +794,47 @@ export class RedlineEngine {
       this.arenaGroup.add(wm)
     }
 
-    for (const z of [-m.halfD + 0.06, m.halfD - 0.06]) {
-      const t = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.24, 0.12), trimMat)
+    for (const z of [-m.halfD + 0.08, m.halfD - 0.08]) {
+      const t = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.24, 0.14), trimMat)
       t.position.set(0, 2.8, z)
-      this.arenaGroup.add(t)
+      const base = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.34, 0.2), this.mats.darkSteelTrim)
+      base.position.set(0, 0.17, z)
+      this.arenaGroup.add(t, base)
     }
-    for (const x of [-m.halfW + 0.06, m.halfW - 0.06]) {
-      const t = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, m.halfD * 2), trimMat)
+    for (const x of [-m.halfW + 0.08, m.halfW - 0.08]) {
+      const t = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, m.halfD * 2), trimMat)
       t.position.set(x, 2.8, 0)
-      this.arenaGroup.add(t)
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.34, m.halfD * 2), this.mats.darkSteelTrim)
+      base.position.set(x, 0.17, 0)
+      this.arenaGroup.add(t, base)
     }
 
-    // 高空横梁（投射真实日光条纹阴影）
-    const beamMat = new THREE.MeshStandardMaterial({ color: isDark ? 0x2a2f3a : 0x333c4a, roughness: 0.45, metalness: 0.65 })
+    // 高空工字钢横梁 + 采光天窗灯带（增强工业空间纵深感）
+    const beamMat = this.mats.darkSteelTrim
     for (let bz = -m.halfD + 6; bz <= m.halfD - 6; bz += 10) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.48, 0.65), beamMat)
-      beam.position.set(0, m.wallH - 0.25, bz)
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.52, 0.68), beamMat)
+      beam.position.set(0, m.wallH - 0.26, bz)
       beam.castShadow = true
       this.arenaGroup.add(beam)
+
+      if (m.wallH >= 8) {
+        const fixture = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 1.15, 0.12, 0.9), beamMat)
+        fixture.position.set(0, m.wallH - 0.12, bz + 5)
+        const lightStrip = new THREE.Mesh(new THREE.PlaneGeometry(m.halfW * 1.08, 0.58), this.mats.skylightGlow)
+        lightStrip.rotation.x = Math.PI / 2
+        lightStrip.position.set(0, m.wallH - 0.19, bz + 5)
+        this.arenaGroup.add(fixture, lightStrip)
+      }
     }
 
-    // 掩体、立柱与二层制高点
-    const matMap: Record<BoxBlock["material"], THREE.MeshStandardMaterial> = {
-      concrete: new THREE.MeshStandardMaterial({ map: isDark ? this.texConcreteDark : this.texConcreteLight, roughness: 0.72, metalness: 0.1 }),
-      white: new THREE.MeshStandardMaterial({ map: this.texWhitePanel, roughness: 0.55, metalness: 0.08 }),
-      steel: new THREE.MeshStandardMaterial({ map: this.texSteelPanel, roughness: 0.36, metalness: 0.68 }),
-      red: new THREE.MeshStandardMaterial({ map: this.texRedPanel, roughness: 0.42, metalness: 0.25 }),
-      crate: new THREE.MeshStandardMaterial({ map: this.texCrate, roughness: 0.7, metalness: 0.18 }),
-      pillar: new THREE.MeshStandardMaterial({ map: isDark ? this.texConcreteDark : this.texConcreteLight, roughness: 0.65, metalness: 0.15 }),
+    // 掩体、立柱与二层制高点（全套 PBR 材质 + 钢制柱脚、顶缘包边与防撞护角）
+    const matMap: Record<BoxBlock["material"], THREE.Material> = {
+      concrete: isDark ? this.mats.concreteDark : this.mats.concreteLight,
+      white: this.mats.ceramicWhite,
+      steel: this.mats.steelCorrugated,
+      red: this.mats.enamelRed,
+      crate: this.mats.crateMetal,
+      pillar: isDark ? this.mats.concreteDark : this.mats.concreteLight,
     }
     for (const b of m.blocks) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), matMap[b.material])
@@ -837,14 +844,45 @@ export class RedlineEngine {
       this.arenaGroup.add(mesh)
 
       if (b.material === "pillar") {
-        const ring = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.08, 0.24, b.d + 0.08), trimMat)
+        // 暗钢底座基脚 + 猩红腰环 + 四角纵钢骨条
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.26, 0.36, b.d + 0.26), this.mats.darkSteelTrim)
+        plinth.position.set(b.x, b.y + 0.18, b.z)
+        const ring = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.26, b.d + 0.12), trimMat)
         ring.position.set(b.x, 3.1, b.z)
-        this.arenaGroup.add(ring)
+        this.arenaGroup.add(plinth, ring)
+        for (const cx of [-1, 1]) {
+          for (const cz of [-1, 1]) {
+            const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, b.h, 0.16), this.mats.darkSteelTrim)
+            rib.position.set(b.x + cx * (b.w / 2 - 0.02), b.y + b.h / 2, b.z + cz * (b.d / 2 - 0.02))
+            this.arenaGroup.add(rib)
+          }
+        }
+      } else if (b.walkable && b.h >= 2.5) {
+        // 二层制高点顶缘钢梁收口
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.16, b.d + 0.12), this.mats.darkSteelTrim)
+        lip.position.set(b.x, b.y + b.h - 0.06, b.z)
+        this.arenaGroup.add(lip)
       }
     }
 
+    // 赤核禁室中央悬空旋转反应炉光环
+    if (id === "vault") {
+      const reactorMat = new THREE.MeshStandardMaterial({
+        color: 0xe11d48,
+        emissive: 0xe11d48,
+        emissiveIntensity: 1.5,
+        roughness: 0.2,
+        metalness: 0.6,
+      })
+      const reactor = new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.14, 10, 36), reactorMat)
+      reactor.rotation.x = Math.PI / 2
+      reactor.position.set(0, 4.8, 0)
+      this.arenaGroup.add(reactor)
+      this.vaultReactorRing = reactor
+    }
+
     // 动能弹射跳板（青色发光环 + 倾斜钢台）
-    const padBaseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.8 })
+    const padBaseMat = this.mats.darkSteelTrim
     const padGlowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
     for (const p of m.jumpPads) {
       const pg = new THREE.Group()
@@ -871,20 +909,20 @@ export class RedlineEngine {
     }
     this.barrels = []
 
-    const barrelMat = new THREE.MeshStandardMaterial({ map: this.texBarrel, roughness: 0.44, metalness: 0.45 })
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.35, metalness: 0.85 })
+    const barrelMat = this.mats.barrelPbr
+    const rimMat = this.mats.darkSteelTrim
     const capGlowMat = new THREE.MeshBasicMaterial({ color: 0xf97316 })
 
     for (const def of this.mapDef.barrels) {
       const g = new THREE.Group()
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.24, 14), barrelMat)
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.24, 16), barrelMat)
       body.position.y = 0.62
       body.castShadow = true
       body.receiveShadow = true
       g.add(body)
 
       for (const ry of [0.22, 0.62, 1.02]) {
-        const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.025, 6, 16), rimMat)
+        const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.025, 6, 18), rimMat)
         hoop.rotation.x = Math.PI / 2
         hoop.position.y = ry
         g.add(hoop)
@@ -897,147 +935,6 @@ export class RedlineEngine {
       this.dynamicGroup.add(g)
       this.barrels.push({ id: this.nextId++, mesh: g, x: def.x, y: def.y, z: def.z, r: 0.48, h: 1.32, alive: true })
     }
-  }
-
-  private buildRifleModel(): THREE.Group {
-    const g = new THREE.Group()
-    const bodyMat = new THREE.MeshStandardMaterial({ map: this.texGunRifle, roughness: 0.36, metalness: 0.78 })
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.55, metalness: 0.5 })
-    const accentMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.32, metalness: 0.35 })
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.24, metalness: 0.92 })
-    const ledMat = new THREE.MeshBasicMaterial({ color: 0x34d399 })
-    this.rifleAmmoLedMat = ledMat
-
-    // 机匣主体 + 顶部皮卡汀尼导轨
-    const rec = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.112, 0.56), bodyMat)
-    rec.position.set(0, 0, -0.1)
-    g.add(rec)
-
-    for (let i = 0; i < 6; i++) {
-      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.014, 0.032), darkMat)
-      tooth.position.set(0, 0.062, 0.06 - i * 0.065)
-      g.add(tooth)
-    }
-
-    // 鲜红侧饰条 + 机匣 LED 弹药光带
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.02, 0.36), accentMat)
-    stripe.position.set(0, 0.018, -0.14)
-    g.add(stripe)
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.012, 0.01), ledMat)
-    led.position.set(0, 0.048, 0.182)
-    g.add(led)
-
-    // 镂空护木 + 枪管 + 消焰器
-    const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.072, 0.24), darkMat)
-    shroud.position.set(0, 0.008, -0.45)
-    g.add(shroud)
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.021, 0.34, 10), steelMat)
-    barrel.rotation.x = Math.PI / 2
-    barrel.position.set(0, 0.018, -0.56)
-    g.add(barrel)
-    const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.024, 0.065, 8), darkMat)
-    muzzle.rotation.x = Math.PI / 2
-    muzzle.position.set(0, 0.018, -0.73)
-    g.add(muzzle)
-
-    // 倾斜弹匣 + 前握把
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.19, 0.076), darkMat)
-    mag.position.set(0, -0.12, -0.16)
-    mag.rotation.x = 0.22
-    g.add(mag)
-    const foregrip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.09, 0.044), darkMat)
-    foregrip.position.set(0, -0.07, -0.42)
-    foregrip.rotation.x = -0.18
-    g.add(foregrip)
-
-    // 全息瞄具框（带中心发光红点）
-    const opticBase = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.018, 0.11), darkMat)
-    opticBase.position.set(0, 0.068, -0.02)
-    g.add(opticBase)
-    for (const sx of [-0.026, 0.026]) {
-      const side = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.044, 0.08), darkMat)
-      side.position.set(sx, 0.095, -0.02)
-      g.add(side)
-    }
-    const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.008, 0.08), darkMat)
-    topCap.position.set(0, 0.118, -0.02)
-    g.add(topCap)
-    const dot = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.008), new THREE.MeshBasicMaterial({ color: 0xf59e0b }))
-    dot.position.set(0, 0.094, -0.02)
-    g.add(dot)
-
-    return g
-  }
-
-  private buildShotgunModel(): THREE.Group {
-    const g = new THREE.Group()
-    const bodyMat = new THREE.MeshStandardMaterial({ map: this.texGunShotgun, roughness: 0.42, metalness: 0.7 })
-    const pumpMat = new THREE.MeshStandardMaterial({ color: 0xc2410c, roughness: 0.45, metalness: 0.25 })
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.26, metalness: 0.9 })
-    const shellMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.2 })
-
-    const rec = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.118, 0.48), bodyMat)
-    rec.position.set(0, 0, -0.06)
-    g.add(rec)
-
-    // 侧面 3 发战术备弹架
-    for (let i = 0; i < 3; i++) {
-      const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.065, 8), shellMat)
-      sh.position.set(-0.056, 0.005, 0.04 - i * 0.042)
-      g.add(sh)
-    }
-
-    const topBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.027, 0.48, 10), steelMat)
-    topBarrel.rotation.x = Math.PI / 2
-    topBarrel.position.set(0, 0.032, -0.47)
-    g.add(topBarrel)
-
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.42, 10), bodyMat)
-    tube.rotation.x = Math.PI / 2
-    tube.position.set(0, -0.02, -0.44)
-    g.add(tube)
-
-    // 可前后滑拉的泵动护木！
-    const pump = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.21), pumpMat)
-    pump.position.set(0, -0.024, -0.42)
-    g.add(pump)
-    this.shotgunPumpMesh = pump
-
-    return g
-  }
-
-  private buildRailgunModel(): THREE.Group {
-    const g = new THREE.Group()
-    const bodyMat = new THREE.MeshStandardMaterial({ map: this.texGunRail, roughness: 0.3, metalness: 0.82 })
-    const railMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.94 })
-    const coilMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.32, metalness: 0.85 })
-    const glowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-
-    const rec = new THREE.Mesh(new THREE.BoxGeometry(0.094, 0.118, 0.56), bodyMat)
-    rec.position.set(0, 0, -0.08)
-    g.add(rec)
-
-    for (const sx of [-0.034, 0.034]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.044, 0.6), railMat)
-      rail.position.set(sx, 0.02, -0.6)
-      g.add(rail)
-    }
-    // 三组紫铜加速线圈
-    for (let i = 0; i < 3; i++) {
-      const coil = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.056, 0.034), coilMat)
-      coil.position.set(0, 0.02, -0.42 - i * 0.14)
-      g.add(coil)
-    }
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.56), glowMat)
-    core.position.set(0, 0.02, -0.58)
-    g.add(core)
-
-    const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.03, 0.26, 12), bodyMat)
-    scope.rotation.x = Math.PI / 2
-    scope.position.set(0, 0.092, -0.1)
-    g.add(scope)
-
-    return g
   }
 
   private syncWeaponVisibility(): void {
@@ -1058,54 +955,9 @@ export class RedlineEngine {
     const sx = pick[0] + (Math.random() - 0.5) * 2.2
     const sz = pick[2] + (Math.random() - 0.5) * 2.2
 
-    const g = new THREE.Group()
-    const scale = kind === "boss" ? 1.55 : kind === "juggernaut" ? 1.2 : 1.0
-    const armorMat = new THREE.MeshStandardMaterial({ color: spec.armorHex, roughness: 0.42, metalness: 0.68 })
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.48, metalness: 0.22 })
-    const accentMat = new THREE.MeshStandardMaterial({
-      color: spec.accentHex,
-      emissive: spec.accentHex,
-      emissiveIntensity: 0.6,
-      roughness: 0.3,
-    })
-
-    const legGeo = new THREE.BoxGeometry(0.22 * scale, 0.72 * scale, 0.24 * scale)
-    const legL = new THREE.Mesh(legGeo, armorMat)
-    legL.position.set(-0.18 * scale, 0.36 * scale, 0)
-    legL.castShadow = true
-    const legR = new THREE.Mesh(legGeo, armorMat)
-    legR.position.set(0.18 * scale, 0.36 * scale, 0)
-    legR.castShadow = true
-    g.add(legL, legR)
-
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68 * scale, 0.82 * scale, 0.42 * scale), kind === "striker" ? whiteMat : armorMat)
-    torso.position.set(0, 1.12 * scale, 0)
-    torso.castShadow = true
-    g.add(torso)
-
-    const chestCore = new THREE.Mesh(new THREE.BoxGeometry(0.32 * scale, 0.2 * scale, 0.46 * scale), accentMat)
-    chestCore.position.set(0, 1.2 * scale, 0.02)
-    g.add(chestCore)
-
-    for (const s of [-1, 1]) {
-      const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.24 * scale, 0.32 * scale, 0.42 * scale), kind === "boss" ? accentMat : armorMat)
-      pauldron.position.set(s * 0.44 * scale, 1.36 * scale, 0)
-      pauldron.castShadow = true
-      g.add(pauldron)
-    }
-    const gun = new THREE.Mesh(new THREE.BoxGeometry(0.14 * scale, 0.14 * scale, 0.72 * scale), armorMat)
-    gun.position.set(0.46 * scale, 1.14 * scale, 0.32 * scale)
-    g.add(gun)
-
-    const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.4 * scale, 0.38 * scale, 0.42 * scale), armorMat)
-    headMesh.position.set(0, spec.headOffsetY, 0)
-    headMesh.castShadow = true
-    g.add(headMesh)
-
-    const visorMat = new THREE.MeshBasicMaterial({ color: spec.accentHex })
-    const visorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.34 * scale, 0.12 * scale, 0.06 * scale), visorMat)
-    visorMesh.position.set(0, spec.headOffsetY + 0.02, 0.21 * scale)
-    g.add(visorMesh)
+    const rig = buildEnemyRig(kind, this.mats)
+    rig.group.position.set(sx, 0, sz)
+    this.dynamicGroup.add(rig.group)
 
     const laserGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)])
     const laserMat = new THREE.LineBasicMaterial({ color: 0xff2a3c, transparent: true, opacity: 0.85 })
@@ -1113,20 +965,18 @@ export class RedlineEngine {
     laserLine.visible = false
     this.dynamicGroup.add(laserLine)
 
-    g.position.set(sx, 0, sz)
-    this.dynamicGroup.add(g)
-
     const waveHpScale = 1 + (this.wave - 1) * 0.12
     const maxHp = Math.round(spec.maxHp * waveHpScale)
     this.enemies.push({
       id: this.nextId++,
       kind,
-      group: g,
-      legL,
-      legR,
-      headMesh,
-      visorMesh,
-      flashMats: [armorMat, whiteMat],
+      group: rig.group,
+      legL: rig.legL,
+      legR: rig.legR,
+      headMesh: rig.headMesh,
+      visorMesh: rig.visorMesh,
+      haloRing: rig.haloRing,
+      flashMats: rig.flashMats,
       laserLine,
       x: sx,
       y: 0,
@@ -1197,11 +1047,15 @@ export class RedlineEngine {
   private update(dt: number): void {
     this.time += dt
 
-    // 跳板发光环常驻呼吸动效
+    // 跳板发光环常驻呼吸动效 + 禁室反应炉光环旋转
     for (const pad of this.jumpPads) {
       pad.ring.position.y = 0.2 + Math.sin(this.time * 4.5) * 0.06
       pad.ring.rotation.z += dt * 1.4
       if (pad.cooldown > 0) pad.cooldown = Math.max(0, pad.cooldown - dt)
+    }
+    if (this.vaultReactorRing) {
+      this.vaultReactorRing.rotation.z += dt * 0.72
+      this.vaultReactorRing.position.y = 4.8 + Math.sin(this.time * 2.1) * 0.22
     }
 
     if (this.phase === "title" || this.phase === "victory" || this.phase === "gameover") {
@@ -1436,11 +1290,19 @@ export class RedlineEngine {
     this.weaponKickRot += (0 - this.weaponKickRot) * Math.min(1, 13 * dt)
     this.swapAnim = Math.max(0, this.swapAnim - dt * 4.5)
 
-    // 霰弹泵动护木滑拉回位动画
+    // 步枪枪机拉柄高速往复回膛动画
+    if (this.boltAnim > 0) {
+      this.boltAnim = Math.max(0, this.boltAnim - dt * 11.5)
+      if (this.rifleBoltMesh) {
+        this.rifleBoltMesh.position.z = -0.12 + Math.sin(this.boltAnim * Math.PI) * 0.085
+      }
+    }
+
+    // 霰弹泵动护木 + 左手整体滑拉回位动画
     if (this.pumpAnim > 0) {
-      this.pumpAnim = Math.max(0, this.pumpAnim - dt * 3.8)
-      if (this.shotgunPumpMesh) {
-        this.shotgunPumpMesh.position.z = -0.42 + Math.sin(this.pumpAnim * Math.PI) * 0.11
+      this.pumpAnim = Math.max(0, this.pumpAnim - dt * 3.6)
+      if (this.shotgunPumpGroup) {
+        this.shotgunPumpGroup.position.z = -0.45 + Math.sin(this.pumpAnim * Math.PI) * 0.12
       }
     }
 
@@ -1448,6 +1310,17 @@ export class RedlineEngine {
     if (this.rifleAmmoLedMat) {
       const ratio = this.ammoMap.rifle / Math.max(1, this.getMagSize("rifle"))
       this.rifleAmmoLedMat.color.setHex(ratio <= 0.25 ? 0xef4444 : ratio <= 0.5 ? 0xf59e0b : 0x34d399)
+    }
+
+    // 磁轨炮中央脉冲电离芯随充能就绪度呼吸发光
+    if (this.railCoreMat) {
+      const ready = this.weapon === "railgun" ? clamp(1 - this.fireCooldown / WEAPON_SPECS.railgun.fireInterval, 0, 1) : 1
+      const pulse = 0.72 + Math.sin(this.time * 9) * 0.28
+      this.railCoreMat.color.setRGB(
+        0.15 + 0.55 * ready * pulse,
+        0.55 + 0.42 * ready,
+        0.85 + 0.15 * ready,
+      )
     }
 
     if (this.muzzleFlashTime > 0) {
@@ -1471,26 +1344,35 @@ export class RedlineEngine {
       this.tryFire()
     }
 
-    const targetX = this.ads ? 0 : 0.23
-    const targetY = this.ads ? -0.135 : -0.21
-    const targetZ = this.ads ? -0.34 : -0.44
-    const bobX = Math.cos(this.walkBob * 0.5) * (this.ads ? 0.002 : 0.011)
-    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (this.ads ? 0.002 : 0.01)
+    // 腰射微内倾展示左侧 CNC 倒角/备弹架/紫铜线圈，开镜自动精准对正各武器瞄具中心！
+    const adsY = this.weapon === "rifle" ? -0.112 : this.weapon === "shotgun" ? -0.082 : -0.108
+    const adsZ = this.weapon === "railgun" ? -0.26 : -0.32
+    const targetX = this.ads ? 0 : 0.215
+    const targetY = this.ads ? adsY : -0.195
+    const targetZ = this.ads ? adsZ : -0.41
+    const targetRotY = this.ads ? 0 : 0.055
+    const bobX = Math.cos(this.walkBob * 0.5) * (this.ads ? 0.0018 : 0.01)
+    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (this.ads ? 0.0018 : 0.009)
     const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDur) * Math.PI) * 0.16 : 0
     const swapDip = this.swapAnim * 0.22
 
     this.weaponPivot.position.x += (targetX + bobX - this.weaponPivot.position.x) * Math.min(1, 16 * dt)
     this.weaponPivot.position.y += (targetY - bobY - reloadDip - swapDip - this.weaponPivot.position.y) * Math.min(1, 16 * dt)
     this.weaponPivot.position.z = targetZ + this.weaponKickZ
-    this.weaponPivot.rotation.set(this.weaponKickRot - reloadDip * 1.4, 0, this.reloading ? 0.35 : 0)
-    this.muzzleFlashMesh.position.set(0, 0.02, -0.78)
+    this.weaponPivot.rotation.x = this.weaponKickRot - reloadDip * 1.4
+    this.weaponPivot.rotation.y += (targetRotY - this.weaponPivot.rotation.y) * Math.min(1, 15 * dt)
+    this.weaponPivot.rotation.z = this.reloading ? 0.35 : 0
+
+    const flashY = this.weapon === "shotgun" ? 0.042 : 0.026
+    const flashZ = this.weapon === "railgun" ? -0.92 : this.weapon === "shotgun" ? -0.79 : -0.85
+    this.muzzleFlashMesh.position.set(0, flashY, flashZ)
   }
 
   private ejectShellCasing(): void {
     if (this.weapon === "railgun") return
     if (this.shells.length > 32) return
     const isShot = this.weapon === "shotgun"
-    const m = new THREE.Mesh(this.shellGeo, isShot ? this.shellMatRed : this.shellMatBrass)
+    const m = new THREE.Mesh(this.shellGeo, isShot ? this.mats.accentCrimson : this.mats.brassShell)
     if (isShot) m.scale.set(1.55, 1.35, 1.55)
 
     const portLocal = new THREE.Vector3(this.ads ? 0.06 : 0.29, this.ads ? -0.11 : -0.18, -0.42)
@@ -1532,7 +1414,9 @@ export class RedlineEngine {
     this.weaponKickZ = this.weapon === "shotgun" ? 0.11 : this.weapon === "railgun" ? 0.13 : 0.055
     this.weaponKickRot = spec.recoilKick * 2.2
     this.muzzleFlashTime = 0.045
-    if (this.weapon === "shotgun") {
+    if (this.weapon === "rifle") {
+      this.boltAnim = 1.0
+    } else if (this.weapon === "shotgun") {
       this.pumpAnim = 1.0
       this.camShake = Math.max(this.camShake, 0.35)
     } else if (this.weapon === "railgun") {
@@ -1890,6 +1774,9 @@ export class RedlineEngine {
         e.legR.rotation.x = -Math.sin(e.walkPhase) * 0.52
       }
       e.group.position.set(e.x, e.y, e.z)
+      if (e.haloRing) {
+        e.haloRing.rotation.z += dt * 1.45
+      }
 
       if (e.hitFlash > 0) {
         e.hitFlash = Math.max(0, e.hitFlash - dt)
