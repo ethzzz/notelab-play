@@ -3,19 +3,25 @@
 
 import * as THREE from "three"
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js"
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js"
+import { FpArmIK, FpWeaponController } from "./redline-fp-rig"
 import { ENEMY_SPECS, type EnemyKind, type MapId, type WeaponId } from "./redline-types"
 
 const ASSET_BASE = "/play/redline-assets"
 
 export interface WeaponRigInstance {
   group: THREE.Group
-  muzzleZ: number
-  muzzleY: number
+  controller: FpWeaponController | null
+  muzzlePos: THREE.Vector3
+  ejectPos: THREE.Vector3
   hipPos: [number, number, number]
-  hipRotY: number
+  hipRot: [number, number, number]
+  tacticalPos: [number, number, number]
+  tacticalRot: [number, number, number]
   adsPos: [number, number, number]
+  adsRot: [number, number, number]
 }
 
 export interface SoldierRigInstance {
@@ -42,7 +48,9 @@ export class RedlineAssetBundle {
   private texLoader = new THREE.TextureLoader()
   private rgbeLoader = new RGBELoader()
   private pmrem: THREE.PMREMGenerator
+  private maxAniso = 4
 
+  private fpWeaponGltfs: Partial<Record<WeaponId, GLTF>> = {}
   private weaponProtos: Partial<Record<WeaponId, THREE.Group>> = {}
   private soldierGltf: GLTF | null = null
   private barrierProto: THREE.Group | null = null
@@ -66,6 +74,8 @@ export class RedlineAssetBundle {
   ready = false
 
   constructor(renderer: THREE.WebGLRenderer) {
+    this.gltfLoader.setMeshoptDecoder(MeshoptDecoder)
+    this.maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 4)
     this.pmrem = new THREE.PMREMGenerator(renderer)
     this.pmrem.compileEquirectangularShader()
     this.muzzleFlashTex = this.makeMuzzleFlashTexture()
@@ -77,6 +87,15 @@ export class RedlineAssetBundle {
 
   async preloadCore(onProgress?: (ratio: number) => void): Promise<void> {
     const tasks: Array<() => Promise<void>> = [
+      async () => {
+        this.fpWeaponGltfs.rifle = await this.loadGltf(`${ASSET_BASE}/fp/ak47.glb`)
+      },
+      async () => {
+        this.fpWeaponGltfs.shotgun = await this.loadGltf(`${ASSET_BASE}/fp/shotgun.glb`)
+      },
+      async () => {
+        this.fpWeaponGltfs.railgun = await this.loadGltf(`${ASSET_BASE}/fp/awm.glb`)
+      },
       async () => {
         const g = await this.loadGltf(`${ASSET_BASE}/weapons/ak47.glb`)
         this.weaponProtos.rifle = g.scene
@@ -161,100 +180,250 @@ export class RedlineAssetBundle {
     }
   }
 
-  /** 构建归一化后的第一人称高精写实武器模型（自动对齐 -Z 枪口、精准比例与金属 PBR 反光） */
+  /**
+   * 构建专职第一人称高精连手武器模型（fp/ak47.glb、fp/shotgun.glb、fp/awm.glb）：
+   * - 自带艺术家烘焙零穿模的战术手套双臂（FPRig），彻底消除第三人称骨骼硬掰带来的麻花腕扭曲；
+   * - 精准标定常规腰射 / 战术腰射（内收微倾） / 精准瞄准（铁瞄中轴对齐）三态位姿；
+   * - 返回 FpWeaponController 驱动真实弹匣、拉机柄、泵动护木与左手解析 IK。
+   */
   buildFirstPersonWeapon(id: WeaponId): WeaponRigInstance | null {
-    const proto = this.weaponProtos[id]
-    if (!proto) return null
+    const fpGltf = this.fpWeaponGltfs[id]
+    if (!fpGltf) return null
 
-    const cfg: Record<
+    const fpName = id === "rifle" ? "ak47" : id === "shotgun" ? "shotgun" : "awm"
+
+    // 针对 74° 视场角与 16:9 黄金构图精确标定（所有坐标均在 weaponPivot / 相机空间，单位米）
+    const specs: Record<
       WeaponId,
       {
-        rotY: number
-        targetLen: number
+        scale: number
+        shoulderOffset?: [number, number, number]
         hipPos: [number, number, number]
-        hipRotY: number
+        hipRot: [number, number, number]
+        tacticalPos: [number, number, number]
+        tacticalRot: [number, number, number]
         adsPos: [number, number, number]
-        muzzleYBias: number
+        adsRot: [number, number, number]
       }
     > = {
       rifle: {
-        rotY: Math.PI / 2,
-        targetLen: 0.92,
-        hipPos: [0.2, -0.2, -0.34],
-        hipRotY: 0.055,
-        adsPos: [0.0, -0.146, -0.28],
-        muzzleYBias: 0.032,
+        // AK-47: K=2 空间 ironRear=[0,0.1005,-0.645], GripL=[0,-0.011,-0.8], GripR=[0,-0.095,-0.172]
+        scale: 0.6,
+        hipPos: [0.135, -0.125, -0.08],
+        hipRot: [0.012, 0.042, 0.055],
+        tacticalPos: [0.072, -0.092, -0.045],
+        tacticalRot: [0.018, 0.022, 0.25],
+        adsPos: [0.0, -0.0622, 0.065],
+        adsRot: [0, 0, 0],
       },
       shotgun: {
-        rotY: -Math.PI / 2,
-        targetLen: 0.96,
-        hipPos: [0.2, -0.2, -0.35],
-        hipRotY: 0.06,
-        adsPos: [0.0, -0.102, -0.3],
-        muzzleYBias: 0.03,
+        // M870: K=2 空间 ironRear=[0,0.16,0.0], GripL=[0.012,0.085,-0.236], GripR=[0.038,0.052,+0.505]
+        scale: 0.56,
+        shoulderOffset: [0, -0.22, -0.03],
+        hipPos: [0.118, -0.172, -0.455],
+        hipRot: [0.012, 0.042, 0.055],
+        tacticalPos: [0.062, -0.138, -0.42],
+        tacticalRot: [0.018, 0.022, 0.25],
+        adsPos: [0.0, -0.0902, -0.355],
+        adsRot: [-0.003, 0, 0],
       },
       railgun: {
-        rotY: Math.PI,
-        targetLen: 1.15,
-        hipPos: [0.19, -0.2, -0.37],
-        hipRotY: 0.05,
-        adsPos: [0.0, -0.14, -0.25],
-        muzzleYBias: 0.015,
+        // AWM: K=2 空间 Glass=[0,0.1991,+0.2263], GripL=[0,-0.052,-0.15], GripR=[0,-0.05,+0.575]
+        scale: 0.54,
+        shoulderOffset: [0, -0.22, -0.03],
+        hipPos: [0.126, -0.145, -0.505],
+        hipRot: [0.01, 0.04, 0.05],
+        tacticalPos: [0.068, -0.112, -0.47],
+        tacticalRot: [0.015, 0.02, 0.24],
+        adsPos: [0.0, -0.1075, -0.39],
+        adsRot: [0, 0, 0],
       },
     }
 
-    const c = cfg[id]
-    const wrapper = new THREE.Group()
-    const inner = proto.clone(true)
-    inner.rotation.y = c.rotY
-    inner.updateMatrixWorld(true)
+    const sp = specs[id]
+    const cloned = SkeletonUtils.clone(fpGltf.scene) as THREE.Group
+    const root = cloned.getObjectByName(`FP_${fpName}`) ?? cloned
+    const gun = root.getObjectByName(`Gun_${fpName}`) ?? root
 
-    const rawBox = new THREE.Box3().setFromObject(inner)
-    const size = rawBox.getSize(new THREE.Vector3())
-    const maxHoriz = Math.max(size.z, size.x, 0.001)
-    const scale = c.targetLen / maxHoriz
-    inner.scale.multiplyScalar(scale)
-    inner.updateMatrixWorld(true)
+    // 隐藏冗余附件节点：AK 备用弹匣与空置侧镜座（保持干净经典的 AK 铁瞄视野）
+    const spareMag = gun.getObjectByName("SpareMagazine")
+    if (spareMag) spareMag.visible = false
+    const railAdapter = gun.getObjectByName("OpticRailAdapterGeometry")
+    if (railAdapter) railAdapter.visible = false
 
-    const scaledBox = new THREE.Box3().setFromObject(inner)
-    const center = scaledBox.getCenter(new THREE.Vector3())
-    // 将枪身重心平移至局部原点偏前（-Z），枪口位于 minZ
-    inner.position.set(-center.x, -center.y, -center.z - 0.16)
-    inner.updateMatrixWorld(true)
+    // Remington 870 补齐幽灵环后照门 + 暖橙光纤前准星（让霰弹枪精准瞄准拥有真实机瞄视野）
+    if (id === "shotgun") {
+      gun.add(this.buildShotgunGhostRingSights())
+    }
+    // AWM 枪托镂空槽后方加暗钢遮挡板，防止静止持枪时透出天空背景
+    if (id === "railgun") {
+      gun.add(this.buildAwmStockTrim())
+    }
 
-    const finalBox = new THREE.Box3().setFromObject(inner)
-    inner.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh
-        mesh.frustumCulled = false
-        mesh.castShadow = false
-        mesh.receiveShadow = true
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-        for (const m of mats) {
-          if (m && "envMapIntensity" in m) {
-            const sm = m as THREE.MeshStandardMaterial
-            sm.envMapIntensity = 1.08
-            // 抑制超高光死白热点同时保留真实枪钢拉丝质感
-            if (sm.roughness < 0.22 && sm.metalness > 0.7) {
-              sm.roughness = 0.28
-            } else if (sm.roughness > 0.82 && sm.metalness > 0.4) {
-              sm.roughness = 0.45
-            }
-            sm.needsUpdate = true
-          }
+    // 校准战术手套双臂与写实枪钢/胡桃木 PBR 材质（防止过曝塑料感与近距视锥裁剪）
+    const aniso = Math.min(4, this.maxAniso)
+    cloned.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return
+      const mesh = obj as THREE.Mesh
+      mesh.frustumCulled = false
+      mesh.castShadow = false
+      mesh.receiveShadow = false
+
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const updated = mats.map((orig) => {
+        if (!orig || !("isMeshStandardMaterial" in orig)) return orig
+        const m = (orig as THREE.MeshStandardMaterial).clone()
+        const mName = (m.name || "").toLowerCase()
+
+        for (const tex of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap]) {
+          if (tex) tex.anisotropy = Math.max(tex.anisotropy, aniso)
         }
-      }
+
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || mName === "arms") {
+          // 专职战术手套与袖口：哑光合成皮革/针织透气网面，绝不泛金属塑料高光
+          m.metalness = 0
+          m.metalnessMap = null
+          m.roughness = 0.84
+          m.aoMapIntensity = 0.45
+          m.envMapIntensity = 0.85
+          if (m.normalMap && m.normalScale) {
+            m.normalScale.set(0.85, 0.85)
+          }
+        } else if (mName.includes("glass")) {
+          // AWM 瞄准镜光学镀膜镜片
+          m.color.setHex(0x0a1622)
+          m.roughness = 0.06
+          m.metalness = 0.15
+          m.envMapIntensity = 2.0
+        } else if (mName.includes("wood") || mName.includes("bakelite")) {
+          m.roughness = Math.max(m.roughness, 0.42)
+          m.metalness = Math.min(m.metalness, 0.08)
+          m.envMapIntensity = 0.95
+        } else {
+          m.roughness = Math.max(m.roughness, 0.34)
+          m.metalness = Math.min(m.metalness, 0.82)
+          m.envMapIntensity = 1.05
+        }
+        m.needsUpdate = true
+        return m
+      })
+      mesh.material = Array.isArray(mesh.material) ? updated : updated[0]
     })
 
-    wrapper.add(inner)
+    // 先在未缩放的原厂 K=2 骨骼空间初始化左手解析 IK（并应用 shoulderOffset 下压肩袖）
+    root.updateMatrixWorld(true)
+    const ikL = new FpArmIK(root, "L", sp.shoulderOffset)
+
+    // 再整体按标定比例放入 weaponPivot 容器
+    const wrapper = new THREE.Group()
+    wrapper.name = `WeaponWrap_${id}`
+    cloned.scale.setScalar(sp.scale)
+    wrapper.add(cloned)
+    wrapper.updateMatrixWorld(true)
+
+    // 实测真实枪口与抛壳窗在 weaponPivot 局部坐标系中的精确位置
+    const muzzleNode =
+      gun.getObjectByName("MuzzleDeviceTip") ?? gun.getObjectByName("MuzzleSocket") ?? null
+    const ejectNode = gun.getObjectByName("EjectionPort") ?? null
+    const muzzlePos = muzzleNode
+      ? muzzleNode.getWorldPosition(new THREE.Vector3())
+      : new THREE.Vector3(0, 0.03, -0.82)
+    const ejectPos = ejectNode
+      ? ejectNode.getWorldPosition(new THREE.Vector3())
+      : new THREE.Vector3(0.04, 0.02, -0.22)
+
+    const magazine = gun.getObjectByName("Magazine") ?? null
+    const magGrip =
+      (magazine?.getObjectByName("MagazineGripSocket") ??
+        magazine?.getObjectByName("MagazineGrip")) ??
+      null
+    const charging = gun.getObjectByName("ChargingHandle") ?? null
+    const pump = gun.getObjectByName("Pump") ?? null
+
+    const controller = new FpWeaponController({
+      weaponId: id,
+      root,
+      ikL,
+      magazine,
+      magGrip,
+      charging,
+      pump,
+    })
+
     return {
       group: wrapper,
-      muzzleZ: finalBox.min.z - 0.04,
-      muzzleY: c.muzzleYBias,
-      hipPos: c.hipPos,
-      hipRotY: c.hipRotY,
-      adsPos: c.adsPos,
+      controller,
+      muzzlePos,
+      ejectPos,
+      hipPos: sp.hipPos,
+      hipRot: sp.hipRot,
+      tacticalPos: sp.tacticalPos,
+      tacticalRot: sp.tacticalRot,
+      adsPos: sp.adsPos,
+      adsRot: sp.adsRot,
     }
+  }
+
+  /** Remington 870 幽灵环后照门 + 暖橙光纤前准星（K=2 空间，匹配 FP_TUNE.shotgun ironRear/ironFront） */
+  private buildShotgunGhostRingSights(): THREE.Group {
+    const g = new THREE.Group()
+    g.name = "ShotgunGhostRingSights"
+    const steel = new THREE.MeshStandardMaterial({ color: 0x1c1e22, roughness: 0.45, metalness: 0.82 })
+    const beadMat = new THREE.MeshBasicMaterial({ color: 0xffa62b })
+
+    const rear = new THREE.Group()
+    rear.position.set(0, 0.16, 0.0)
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.017, 0.0052, 8, 24), steel)
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.024, 0.048), steel)
+    base.position.y = -0.028
+    for (const sx of [-1, 1]) {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.046, 0.038), steel)
+      wing.position.set(sx * 0.027, -0.006, 0)
+      rear.add(wing)
+    }
+    rear.add(ring, base)
+
+    const front = new THREE.Group()
+    front.position.set(0, 0.157, -0.984)
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.062, 0.028), steel)
+    post.position.y = -0.031
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.018, 0.066), steel)
+    ramp.position.y = -0.056
+    const bead = new THREE.Mesh(new THREE.SphereGeometry(0.0072, 12, 8), beadMat)
+    bead.position.y = 0.001
+    front.add(post, ramp, bead)
+
+    g.add(rear, front)
+    this.disposables.push(steel, beadMat)
+    return g
+  }
+
+  /** AWM 枪托矩形镂空暗钢底板，杜绝静止持枪时透空见天 */
+  private buildAwmStockTrim(): THREE.Mesh {
+    const outline: Array<[number, number]> = [
+      [0.082, 0.093],
+      [0.393, 0.093],
+      [0.393, 0.167],
+      [0.348, 0.167],
+      [0.302, 0.118],
+      [0.173, 0.118],
+      [0.127, 0.167],
+      [0.082, 0.167],
+    ]
+    const shape = new THREE.Shape(outline.map(([z, y]) => new THREE.Vector2(z, y)))
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.046,
+      bevelSize: 0.002,
+      bevelThickness: 0.002,
+      bevelSegments: 1,
+    })
+      .translate(0, 0, -0.023)
+      .rotateY(-Math.PI / 2)
+    const mat = new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.52, metalness: 0.78 })
+    this.disposables.push(geo, mat)
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.name = "AwmStockTrim"
+    return mesh
   }
 
   /** 创建独立骨骼动画实例的写实战术士兵（挂载真实武器到右手骨骼 + 按兵种着色战术护目镜与涂装） */

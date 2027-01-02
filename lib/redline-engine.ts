@@ -12,7 +12,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js"
 import { ensureUv2, RedlineAssetBundle, type WeaponRigInstance } from "./redline-assets"
 import { redlineAudio } from "./redline-audio"
-import { FirstPersonOperatorRig } from "./redline-fp-rig"
+import { FirstPersonLowerBody } from "./redline-fp-rig"
 import {
   RedlineHudCanvas,
   type DamageArc,
@@ -264,7 +264,7 @@ export class RedlineEngine {
   private weaponPivot = new THREE.Group()
   private weaponModels: Record<WeaponId, THREE.Group>
   private weaponRigs: Partial<Record<WeaponId, WeaponRigInstance>> = {}
-  private fpRig: FirstPersonOperatorRig | null = null
+  private fpBody: FirstPersonLowerBody | null = null
   private rifleBoltMesh: THREE.Mesh | null = null
   private rifleAmmoLedMat: THREE.MeshBasicMaterial | null = null
   private shotgunPumpGroup: THREE.Group | null = null
@@ -419,7 +419,7 @@ export class RedlineEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.05, 195)
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.02, 195)
     this.camera.rotation.order = "YXZ"
     this.scene.add(this.camera)
     this.scene.add(this.arenaGroup)
@@ -547,14 +547,12 @@ export class RedlineEngine {
     this.shotgunPumpGroup = null
     this.railCoreMat = null
 
-    // 基于已缓存的 Soldier.glb 构建第一人称自身躯干双腿 + 相机空间双臂二骨 IK 托枪模型
+    // 世界空间玩家自身下身双腿与战靴（低头可见装甲战靴步态并投射地面阴影；第一人称手臂已由专职 FP GLB 自带）
     const soldierGltf = this.assets.getSoldierGltf()
-    if (soldierGltf && !this.fpRig) {
-      this.fpRig = new FirstPersonOperatorRig(soldierGltf)
-      this.scene.add(this.fpRig.bodyGroup)
-      this.camera.add(this.fpRig.armsGroup)
-      this.fpRig.bodyGroup.visible = false
-      this.fpRig.armsGroup.visible = false
+    if (soldierGltf && !this.fpBody) {
+      this.fpBody = new FirstPersonLowerBody(soldierGltf)
+      this.scene.add(this.fpBody.bodyGroup)
+      this.fpBody.bodyGroup.visible = false
     }
 
     this.syncWeaponVisibility()
@@ -671,6 +669,14 @@ export class RedlineEngine {
     this.boltCycleAnim = 0
     this.pumpAnim = 0
     this.triggerDown = false
+    for (const id of WEAPON_ORDER) {
+      this.weaponRigs[id]?.controller?.resetPose()
+    }
+    const initRig = this.weaponRigs[this.weapon]
+    if (initRig) {
+      this.weaponPivot.position.set(initRig.hipPos[0], initRig.hipPos[1], initRig.hipPos[2])
+      this.weaponPivot.rotation.set(initRig.hipRot[0], initRig.hipRot[1], initRig.hipRot[2])
+    }
     this.syncWeaponVisibility()
 
     this.score = 0
@@ -750,6 +756,7 @@ export class RedlineEngine {
 
   switchWeapon(id: WeaponId): void {
     if (this.phase !== "playing" || this.weapon === id) return
+    this.weaponRigs[this.weapon]?.controller?.resetPose()
     this.weapon = id
     this.reloading = false
     this.reloadTimer = 0
@@ -757,6 +764,12 @@ export class RedlineEngine {
     this.pumpAnim = 0
     if (this.aimMode === "ads") this.aimMode = "hip"
     this.swapAnim = 1.0
+    this.weaponRigs[id]?.controller?.resetPose()
+    const nextRig = this.weaponRigs[id]
+    if (nextRig) {
+      this.weaponPivot.position.set(nextRig.hipPos[0], nextRig.hipPos[1] - 0.22, nextRig.hipPos[2])
+      this.weaponPivot.rotation.set(nextRig.hipRot[0], nextRig.hipRot[1], nextRig.hipRot[2])
+    }
     this.syncWeaponVisibility()
     redlineAudio.playSwap()
     this.emitHud()
@@ -1374,9 +1387,8 @@ export class RedlineEngine {
       this.camera.position.set(Math.sin(a) * r, 5.4, Math.cos(a) * r)
       this.camera.lookAt(0, 1.8, -2)
       this.weaponPivot.visible = false
-      if (this.fpRig) {
-        this.fpRig.bodyGroup.visible = false
-        this.fpRig.armsGroup.visible = false
+      if (this.fpBody) {
+        this.fpBody.bodyGroup.visible = false
       }
       this.hudCanvas.render({
         active: false, weapon: this.weapon, ads: false, aimMode: "hip", spreadPx: 8, reloading: false, reloadProgress: 0,
@@ -1572,8 +1584,8 @@ export class RedlineEngine {
     this.camera.position.set(this.px + shX, this.py + EYE_H + bobY - this.landDip + shY, this.pz)
     this.camera.rotation.set(clamp(this.pitch + this.recoilPitch, -1.42, 1.42), this.yaw, this.camRoll)
 
-    // 同步玩家自身躯干与双腿模型（低头可见战靴与步态，地面同步投射阴影！）
-    this.fpRig?.updateBody(dt, this.px, this.py, this.pz, this.yaw, hSpeed, true)
+    // 同步玩家自身下身双腿与战靴（低头可见装甲战靴步态并向地面投射真实阴影）
+    this.fpBody?.update(dt, this.px, this.py, this.pz, this.yaw, hSpeed, true)
   }
 
   private resolvePlayerCollision(nx: number, ny: number, nz: number): { x: number; y: number; z: number; grounded: boolean } {
@@ -1670,34 +1682,53 @@ export class RedlineEngine {
     }
 
     const rig = this.weaponRigs[this.weapon]
-    const hip = rig ? rig.hipPos : ([0.21, -0.2, -0.37] as [number, number, number])
-    const adsPos = rig ? rig.adsPos : ([0, -0.146, -0.29] as [number, number, number])
+    const controller = rig?.controller ?? null
     const isAds = this.aimMode === "ads"
     const isTac = this.aimMode === "tactical"
 
-    // 三态持枪位姿：常规腰射 / 战术腰射（内收微倾压枪） / 精准瞄准（中轴铁瞄/狙击镜）
-    const targetX = isAds ? adsPos[0] : isTac ? hip[0] * 0.56 : hip[0]
-    const targetY = isAds ? adsPos[1] : isTac ? hip[1] + 0.032 : hip[1]
-    const targetZ = isAds ? adsPos[2] : isTac ? hip[2] + 0.035 : hip[2]
-    const targetRotY = isAds ? 0 : isTac ? 0.025 : (rig ? rig.hipRotY : 0.055)
-    const targetCantZ = isTac && !this.reloading ? 0.27 : 0
+    // 三态持枪位姿：常规腰射 / 战术腰射（内收微倾压枪） / 精准瞄准（铁瞄中轴对齐或狙击镜）
+    const basePos: [number, number, number] = rig
+      ? isAds
+        ? rig.adsPos
+        : isTac
+          ? rig.tacticalPos
+          : rig.hipPos
+      : isAds
+        ? [0, -0.146, -0.29]
+        : isTac
+          ? [0.118, -0.168, -0.335]
+          : [0.21, -0.2, -0.37]
+    const baseRot: [number, number, number] = rig
+      ? isAds
+        ? rig.adsRot
+        : isTac
+          ? rig.tacticalRot
+          : rig.hipRot
+      : [0, isAds ? 0 : isTac ? 0.025 : 0.055, isTac ? 0.25 : 0]
 
-    // 计算换弹多阶段编排 / 泵动 / AWP 拉栓姿态偏移，并播放精准机械节点音效
+    const targetX = basePos[0]
+    const targetY = basePos[1]
+    const targetZ = basePos[2]
+    const targetRotX = baseRot[0]
+    const targetRotY = baseRot[1]
+    const targetRotZ = this.reloading ? 0 : baseRot[2]
+
+    // 计算换弹多阶段编排 / 泵动 / AWM 拉栓姿态偏移，并触发精准机械节点音效
     const reloadProgress = this.reloading ? clamp(1 - this.reloadTimer / Math.max(0.01, this.reloadDur), 0, 1) : 0
-    const actionPose = this.fpRig
-      ? this.fpRig.computeWeaponActionPose(this.weapon, this.reloading, reloadProgress, this.pumpAnim, this.boltCycleAnim)
+    const actionPose = controller
+      ? controller.computeActionPose(this.reloading, reloadProgress, this.pumpAnim, this.boltCycleAnim)
       : null
     if (actionPose?.audioCue === "magOut") redlineAudio.playMagOut()
     else if (actionPose?.audioCue === "magIn") redlineAudio.playMagIn()
     else if (actionPose?.audioCue === "shellInsert") redlineAudio.playShellInsert()
     else if (actionPose?.audioCue === "boltRack") redlineAudio.playBoltRack()
 
-    const breathY = Math.sin(this.time * 1.8) * (isAds ? 0.0008 : isTac ? 0.0018 : 0.0032)
-    const bobX = Math.cos(this.walkBob * 0.5) * (isAds ? 0.0016 : isTac ? 0.005 : 0.01)
-    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (isAds ? 0.0016 : isTac ? 0.0045 : 0.009)
-    const fallbackReloadDip = !this.fpRig && this.reloading ? Math.sin(reloadProgress * Math.PI) * 0.18 : 0
-    const swapDip = this.swapAnim * 0.24
-    const swayMul = isAds ? 0.22 : isTac ? 0.55 : 1.0
+    const breathY = Math.sin(this.time * 1.8) * (isAds ? 0.0006 : isTac ? 0.0016 : 0.0028)
+    const bobX = Math.cos(this.walkBob * 0.5) * (isAds ? 0.0012 : isTac ? 0.0045 : 0.0085)
+    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (isAds ? 0.0012 : isTac ? 0.004 : 0.0075)
+    const fallbackReloadDip = !controller && this.reloading ? Math.sin(reloadProgress * Math.PI) * 0.18 : 0
+    const swapDip = this.swapAnim * 0.22
+    const swayMul = isAds ? 0.18 : isTac ? 0.52 : 1.0
 
     const exPosX = actionPose ? actionPose.extraPos.x : 0
     const exPosY = actionPose ? actionPose.extraPos.y : 0
@@ -1708,27 +1739,30 @@ export class RedlineEngine {
 
     this.weaponPivot.position.x += (targetX + exPosX + bobX + this.weaponSwayX * swayMul - this.weaponPivot.position.x) * Math.min(1, 16 * dt)
     this.weaponPivot.position.y += (targetY + exPosY + breathY - bobY + this.weaponSwayY * swayMul - fallbackReloadDip - swapDip - this.weaponPivot.position.y) * Math.min(1, 16 * dt)
-    this.weaponPivot.position.z = targetZ + exPosZ + this.weaponKickZ
-    this.weaponPivot.rotation.x = this.weaponKickRot + exRotX - fallbackReloadDip * 1.35 + this.weaponSwayY * 1.4
-    this.weaponPivot.rotation.y += (targetRotY + exRotY - this.weaponSwayX * 1.8 - this.weaponPivot.rotation.y) * Math.min(1, 15 * dt)
-    this.weaponPivot.rotation.z += (targetCantZ + exRotZ + (!this.fpRig && this.reloading ? 0.42 : 0) - this.weaponSwayX * 1.2 - this.weaponPivot.rotation.z) * Math.min(1, 15 * dt)
+    this.weaponPivot.position.z += (targetZ + exPosZ + this.weaponKickZ - this.weaponPivot.position.z) * Math.min(1, 22 * dt)
+    this.weaponPivot.rotation.x += (targetRotX + this.weaponKickRot + exRotX - fallbackReloadDip * 1.35 + this.weaponSwayY * 1.2 - this.weaponPivot.rotation.x) * Math.min(1, 20 * dt)
+    this.weaponPivot.rotation.y += (targetRotY + exRotY - this.weaponSwayX * 1.5 - this.weaponPivot.rotation.y) * Math.min(1, 16 * dt)
+    this.weaponPivot.rotation.z += (targetRotZ + exRotZ + (!controller && this.reloading ? 0.42 : 0) - this.weaponSwayX * 1.0 - this.weaponPivot.rotation.z) * Math.min(1, 16 * dt)
 
-    // 求解第一人称双臂二骨解析 IK：让双手装甲手套精准托握护木、握把，并执行换弹/泵动/拉栓动作！
-    const showArms = !(this.weapon === "railgun" && isAds)
-    this.fpRig?.solveArmsIK(
-      this.camera,
-      this.weaponPivot,
-      this.weapon,
-      showArms,
-      this.reloading,
-      reloadProgress,
-      this.pumpAnim,
-      this.boltCycleAnim,
-    )
+    // 更新相机与枪械世界矩阵后，驱动专职 FPRig 的真实弹匣/拉机柄/泵动护木与左手解析 IK
+    if (controller) {
+      this.camera.updateMatrixWorld(true)
+      this.weaponPivot.updateMatrixWorld(true)
+      controller.applyRigPose(
+        this.camera,
+        this.reloading,
+        reloadProgress,
+        this.pumpAnim,
+        this.boltCycleAnim,
+        this.boltAnim,
+      )
+    }
 
-    const flashY = rig ? rig.muzzleY : (this.weapon === "shotgun" ? 0.042 : 0.026)
-    const flashZ = rig ? rig.muzzleZ : (this.weapon === "railgun" ? -0.92 : -0.82)
-    this.muzzleFlashMesh.position.set(0, flashY, flashZ)
+    if (rig) {
+      this.muzzleFlashMesh.position.copy(rig.muzzlePos)
+    } else {
+      this.muzzleFlashMesh.position.set(0, this.weapon === "shotgun" ? 0.042 : 0.026, this.weapon === "railgun" ? -0.92 : -0.82)
+    }
   }
 
   private ejectShellCasing(): void {
@@ -1737,9 +1771,15 @@ export class RedlineEngine {
     const m = new THREE.Mesh(this.shellGeo, isShot ? this.mats.accentCrimson : this.mats.brassShell)
     if (isShot) m.scale.set(1.55, 1.35, 1.55)
 
-    const isAds = this.aimMode === "ads"
-    const portLocal = new THREE.Vector3(isAds ? 0.06 : 0.27, isAds ? -0.11 : -0.18, -0.38)
-    const worldPos = portLocal.applyMatrix4(this.camera.matrixWorld)
+    const rig = this.weaponRigs[this.weapon]
+    let worldPos: THREE.Vector3
+    if (rig) {
+      this.weaponPivot.updateMatrixWorld(true)
+      worldPos = rig.ejectPos.clone().applyMatrix4(this.weaponPivot.matrixWorld)
+    } else {
+      const isAds = this.aimMode === "ads"
+      worldPos = new THREE.Vector3(isAds ? 0.06 : 0.27, isAds ? -0.11 : -0.18, -0.38).applyMatrix4(this.camera.matrixWorld)
+    }
     m.position.copy(worldPos)
 
     // 向玩家右上方抛出弹壳
@@ -1807,7 +1847,11 @@ export class RedlineEngine {
     let anyHead = false
 
     const origin = this.scratchRayOrig.copy(this.camera.position)
-    const muzzleWorld = new THREE.Vector3(this.aimMode === "ads" ? 0 : 0.2, -0.14, -0.92).applyMatrix4(this.camera.matrixWorld)
+    const activeRig = this.weaponRigs[this.weapon]
+    this.weaponPivot.updateMatrixWorld(true)
+    const muzzleWorld = activeRig
+      ? activeRig.muzzlePos.clone().applyMatrix4(this.weaponPivot.matrixWorld)
+      : new THREE.Vector3(this.aimMode === "ads" ? 0 : 0.2, -0.14, -0.92).applyMatrix4(this.camera.matrixWorld)
     // 真实枪口硝烟升腾
     this.spawnSmokePuff(muzzleWorld, 0.34, 0.55)
 

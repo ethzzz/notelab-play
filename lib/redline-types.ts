@@ -50,7 +50,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   shotgun: {
     id: "shotgun",
     slot: 2,
-    name: "M3-12 破门战斗霰弹",
+    name: "M870 破门战斗霰弹",
     short: "霰弹",
     damage: 16,
     headMult: 1.85,
@@ -70,7 +70,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   railgun: {
     id: "railgun",
     slot: 3,
-    name: "AWP 穿甲战术狙击",
+    name: "AWM 穿甲战术狙击",
     short: "狙击",
     damage: 88,
     headMult: 2.5,

@@ -1,12 +1,22 @@
 Redline Breach 3D Assets & Credits
 ==================================
-1. Weapons (Sketchfab Creative Commons via open-source WebGL repos):
-   - "Ak-47" by _Alexandr (https://sketchfab.com/a_l_e_x_a_n_d_e_r) — CC-BY-4.0
-   - "Leone 12 Gauge Super" by AlphaGarg (https://sketchfab.com/alphagarg) — CC-BY-NC-SA-4.0
-   - "AWP" by forestie (https://sketchfab.com/forestie) — CC-BY-4.0
-2. Character:
-   - "Soldier.glb" — Mixamo / Three.js official examples (MIT/free for personal & web projects)
-3. Photoscanned HDRIs, PBR Textures & 3D Props:
+1. Dedicated First-Person Weapon + Gloved-Arms Rigs (public/play/redline-assets/fp/*):
+   Adapted from cktang88/3d-fps (MIT) — CC BY 4.0 assets (modified: re-posed, AO baked, WebP encoded):
+   - Gloved arms: "Fps arms" by bumstrum (DJMaesen) — https://sketchfab.com/3d-models/fps-arms-9452ce4cddde4110a4fd73e555a8e412 (CC BY 4.0)
+   - Arm rig & grip templates: ccransh — "FPS AK-74m animations" & "FPS animations sniper rifle" (CC BY 4.0)
+   - Remington 870 shotgun: "FPS Arms remington (shotgun)" by ccransh, 870 by tris09 — https://sketchfab.com/3d-models/fps-arms-remington-shotgun-e68ef617fe8a48cca8610d016ffd5881 (CC BY 4.0)
+   - AWM sniper rifle: "AWM" by erhanmatur — https://sketchfab.com/3d-models/awm-bacc05ad5c074c9daa3aa7ca02766a6c (CC BY 4.0)
+   - AK-47 FP mesh: Operation Steel Tide AK mesh re-rigged in cktang88/3d-fps (MIT / CC BY 4.0)
+
+2. Third-Person Enemy-Held Weapons (public/play/redline-assets/weapons/*):
+   - "Ak-47" by _Alexandr (https://sketchfab.com/a_l_e_x_a_n_d_e_r) — CC BY 4.0
+   - "Leone 12 Gauge Super" by AlphaGarg (https://sketchfab.com/alphagarg) — CC BY-NC-SA 4.0
+   - "AWP" by forestie (https://sketchfab.com/forestie) — CC BY 4.0
+
+3. Character:
+   - "Soldier.glb" — Mixamo / Three.js official examples (used for bots & player shadow/lower body)
+
+4. Photoscanned HDRIs, PBR Textures & 3D Props:
    - Poly Haven (https://polyhaven.com) — CC0 1.0 Universal Public Domain:
      HDRIs: empty_warehouse_01, belfast_sunset_puresky, concrete_tunnel_02
      Textures: concrete_floor_worn_001, concrete_panels, corrugated_iron_02
