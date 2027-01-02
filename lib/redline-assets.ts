@@ -57,10 +57,11 @@ export class RedlineAssetBundle {
   private hdriCache = new Map<MapId, { env: THREE.Texture; bg: THREE.Texture }>()
   private disposables: Array<{ dispose: () => void }> = []
 
-  // 高写实程序化粒子贴图（径向柔和火球枪口焰 / 弹孔焦痕 / 枪口硝烟）
+  // 高写实程序化粒子贴图（径向柔和火球枪口焰 / 弹孔焦痕 / 枪口硝烟 / 柔边丁达尔光柱）
   readonly muzzleFlashTex: THREE.CanvasTexture
   readonly bulletHoleTex: THREE.CanvasTexture
   readonly smokeTex: THREE.CanvasTexture
+  readonly godRayTex: THREE.CanvasTexture
 
   ready = false
 
@@ -70,7 +71,8 @@ export class RedlineAssetBundle {
     this.muzzleFlashTex = this.makeMuzzleFlashTexture()
     this.bulletHoleTex = this.makeBulletHoleTexture()
     this.smokeTex = this.makeSmokeTexture()
-    this.disposables.push(this.muzzleFlashTex, this.bulletHoleTex, this.smokeTex)
+    this.godRayTex = this.makeGodRayTexture()
+    this.disposables.push(this.muzzleFlashTex, this.bulletHoleTex, this.smokeTex, this.godRayTex)
   }
 
   async preloadCore(onProgress?: (ratio: number) => void): Promise<void> {
@@ -176,7 +178,7 @@ export class RedlineAssetBundle {
         targetLen: 0.92,
         hipPos: [0.22, -0.21, -0.44],
         hipRotY: 0.055,
-        adsPos: [0.0, -0.115, -0.32],
+        adsPos: [0.0, -0.146, -0.32],
         muzzleYBias: 0.032,
       },
       shotgun: {
@@ -227,9 +229,11 @@ export class RedlineAssetBundle {
         for (const m of mats) {
           if (m && "envMapIntensity" in m) {
             const sm = m as THREE.MeshStandardMaterial
-            sm.envMapIntensity = 1.45
-            // 确保高精金属在真实 HDRI 下锐利通透，不偏死黑
-            if (sm.roughness > 0.82 && sm.metalness > 0.4) {
+            sm.envMapIntensity = 1.08
+            // 抑制超高光死白热点同时保留真实枪钢拉丝质感
+            if (sm.roughness < 0.22 && sm.metalness > 0.7) {
+              sm.roughness = 0.28
+            } else if (sm.roughness > 0.82 && sm.metalness > 0.4) {
               sm.roughness = 0.45
             }
             sm.needsUpdate = true
@@ -666,6 +670,34 @@ export class RedlineAssetBundle {
     grad.addColorStop(1, "rgba(140,150,165,0)")
     g.fillStyle = grad
     g.fillRect(0, 0, 128, 128)
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    return tex
+  }
+
+  /** 四周高斯柔羽化丁达尔光柱贴图（彻底杜绝硬矩形边缘！） */
+  private makeGodRayTexture(): THREE.CanvasTexture {
+    const c = document.createElement("canvas")
+    c.width = 128
+    c.height = 256
+    const g = c.getContext("2d")!
+    const img = g.createImageData(128, 256)
+    for (let y = 0; y < 256; y++) {
+      const ny = y / 255
+      // 顶部柔和渐入、中上最亮、底部彻底消隐在空气中
+      const vFade = Math.sin(Math.pow(ny, 0.72) * Math.PI) * (1 - ny * 0.45)
+      for (let x = 0; x < 128; x++) {
+        const nx = (x / 127) * 2 - 1
+        const hFade = Math.pow(Math.max(0, 1 - nx * nx), 2.2)
+        const a = Math.max(0, Math.min(255, Math.round(vFade * hFade * 255)))
+        const idx = (y * 128 + x) * 4
+        img.data[idx] = 255
+        img.data[idx + 1] = 242
+        img.data[idx + 2] = 216
+        img.data[idx + 3] = a
+      }
+    }
+    g.putImageData(img, 0, 0)
     const tex = new THREE.CanvasTexture(c)
     tex.colorSpace = THREE.SRGBColorSpace
     return tex

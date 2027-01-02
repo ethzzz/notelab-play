@@ -432,11 +432,11 @@ export class RedlineEngine {
       polygonOffsetFactor: -2,
     })
 
-    // 现代 FPS 后处理管线（RenderPass + 温和 HDR 高光辉光 UnrealBloomPass + ACES OutputPass）
+    // 现代 FPS 后处理管线（高阈值 1.65 仅让真实枪口焰/护目镜/爆炸柔和辉光，不泛白枪身与墙体）
     try {
       const comp = new EffectComposer(this.renderer)
       comp.addPass(new RenderPass(this.scene, this.camera))
-      const bloom = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.24, 0.36, 1.12)
+      const bloom = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.17, 0.34, 1.65)
       comp.addPass(bloom)
       comp.addPass(new OutputPass())
       this.composer = comp
@@ -904,8 +904,8 @@ export class RedlineEngine {
       this.arenaGroup.add(laneLine)
     }
 
-    // 围墙：Poly Haven 1K 实扫浇筑混凝土墙板 + 重工业暗钢踢脚与水平钢桁腰带
-    const wallTint = isDark ? 0x525760 : isSunset ? 0xbfb5ac : 0xaeb5bc
+    // 围墙：Poly Haven 1K 实扫浇筑混凝土墙板（大跨度单片比例，告别细碎砖格重复感！）
+    const wallTint = isDark ? 0x565c66 : isSunset ? 0xc2b8af : 0xb2b9c0
     const steelAccent = new THREE.MeshStandardMaterial({
       color: 0x22272f,
       roughness: 0.48,
@@ -925,12 +925,25 @@ export class RedlineEngine {
     for (const [x, y, z, w, h, d] of wallSpecs) {
       const span = Math.max(w, d)
       const wmMat = this.assets.ready
-        ? this.assets.createWallMaterial(Math.max(2, Math.round(span / 4.5)), Math.max(1, Math.round(h / 4)), wallTint)
+        ? this.assets.createWallMaterial(Math.max(2, Math.round(span / 8)), Math.max(1, Math.round(h / 6)), wallTint)
         : (isDark ? this.mats.concreteDark : this.mats.concreteLight)
       const wm = new THREE.Mesh(ensureUv2(new THREE.BoxGeometry(w, h, d)), wmMat)
       wm.position.set(x, y, z)
       wm.receiveShadow = true
       this.arenaGroup.add(wm)
+    }
+
+    // 封闭式机库/地下禁室实心重钢顶棚（彻底消除上方过曝白斑，呈现真实厂房天窗结构！）
+    if (m.wallH >= 8) {
+      const roofMat = new THREE.MeshStandardMaterial({
+        color: isDark ? 0x15181e : 0x262c35,
+        roughness: 0.78,
+        metalness: 0.45,
+      })
+      const roof = new THREE.Mesh(new THREE.PlaneGeometry(m.halfW * 2 + 2, m.halfD * 2 + 2), roofMat)
+      roof.rotation.x = Math.PI / 2
+      roof.position.y = m.wallH + 0.04
+      this.arenaGroup.add(roof)
     }
 
     // 墙脚防撞钢护裙与深工业锈红腰线（克制低饱和，写实厂房质感）
@@ -949,12 +962,12 @@ export class RedlineEngine {
       this.arenaGroup.add(base, trim)
     }
 
-    // 高空重型钢梁 + 工业灯罩 + 斜射体积丁达尔阳光光柱（Atrium / Vault）
-    const lampGlowMat = new THREE.MeshBasicMaterial({ color: isDark ? 0xffdfb0 : 0xfff5e4 })
+    // 高空重型钢梁 + 工业灯罩 + 四周柔羽化体积丁达尔阳光光柱（Atrium / Vault）
+    const lampGlowMat = new THREE.MeshBasicMaterial({ color: isDark ? 0xffdfb0 : 0xf4ece0 })
     const godRayMat = new THREE.MeshBasicMaterial({
-      color: isDark ? 0xffd2a6 : 0xfff0d4,
+      map: this.assets.godRayTex,
       transparent: true,
-      opacity: isDark ? 0.045 : 0.055,
+      opacity: isDark ? 0.14 : 0.16,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -1008,7 +1021,7 @@ export class RedlineEngine {
 
     // 掩体、立柱与二层制高点：优先使用 Poly Haven 实扫 3D 护栏 / 军用木箱与实扫 PBR 混凝土/波纹钢板！
     const blockConcreteMat = this.assets.ready
-      ? this.assets.createWallMaterial(2, 2, isDark ? 0x5c636e : 0xb5bcc4)
+      ? this.assets.createWallMaterial(1, 1, isDark ? 0x5c636e : 0xb5bcc4)
       : (isDark ? this.mats.concreteDark : this.mats.concreteLight)
     const blockSteelMat = this.assets.ready
       ? this.assets.createSteelMaterial(2, 1, isDark ? 0x5a6470 : 0x7a8592)
@@ -1045,7 +1058,7 @@ export class RedlineEngine {
       } else if (b.material === "red") {
         chosenMat = blockRedSteelMat
       } else if (b.material === "pillar" && this.assets.ready) {
-        chosenMat = this.assets.createWallMaterial(1, Math.max(1, Math.round(b.h / 2.6)), isDark ? 0x5d646f : 0xb2b9c2)
+        chosenMat = this.assets.createWallMaterial(1, Math.max(1, Math.round(b.h / 4.2)), isDark ? 0x5d646f : 0xb2b9c2)
       } else {
         chosenMat = blockConcreteMat
       }
