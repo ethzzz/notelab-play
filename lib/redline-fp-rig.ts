@@ -199,7 +199,12 @@ export class FpArmIK {
   readonly ok: boolean
   private rest: SavedBone[] = []
 
-  constructor(armRoot: THREE.Object3D, side: "L" | "R", shoulderOffset?: [number, number, number]) {
+  constructor(
+    armRoot: THREE.Object3D,
+    side: "L" | "R",
+    shoulderOffset?: [number, number, number],
+    handOffset?: [number, number, number],
+  ) {
     const g = (n: string) => armRoot.getObjectByName(n) ?? null
     this.up = g(`UpArm_${side}`)
     this.fo = g(`Forearm_${side}`)
@@ -220,11 +225,17 @@ export class FpArmIK {
     const tracked = [this.up!.parent!, this.up!, this.fo!, this.ctrl!]
     this.rest = tracked.map((b) => ({ b, p: b.position.clone(), q: b.quaternion.clone() }))
 
-    if (shoulderOffset) {
-      // 在未缩放的原厂骨骼空间内下压肩袖开口至画面底缘之下，同时保持手套握持位置纹丝不动
+    if (shoulderOffset || handOffset) {
+      // 在未缩放的原厂 K=2 骨骼空间内一次性烘焙肩袖下压与托枪微调，使左肘贴底隐出、手指严丝合缝托住护木下缘
       const ctrlPos = this.ctrl!.getWorldPosition(new THREE.Vector3())
       const ctrlQuat = this.ctrl!.getWorldQuaternion(new THREE.Quaternion())
-      this.solve(ctrlPos, ctrlQuat, null, 0, new THREE.Vector3(shoulderOffset[0], shoulderOffset[1], shoulderOffset[2]))
+      if (handOffset) {
+        ctrlPos.x += handOffset[0]
+        ctrlPos.y += handOffset[1]
+        ctrlPos.z += handOffset[2]
+      }
+      const shVec = shoulderOffset ? new THREE.Vector3(shoulderOffset[0], shoulderOffset[1], shoulderOffset[2]) : null
+      this.solve(ctrlPos, ctrlQuat, null, 0, shVec)
       for (const r of this.rest) {
         r.p.copy(r.b.position)
         r.q.copy(r.b.quaternion)
@@ -326,6 +337,38 @@ export class FpArmIK {
     const W1 = _wrist.setFromMatrixPosition(this.end!.matrixWorld)
     this.swing(this.fo!, W1.sub(E1), W.sub(E1))
   }
+}
+
+/**
+ * 微调 FPRig 手指基础弯曲度（绕局部 Z 轴负向扣紧四指、绕局部 X 轴负向内收大拇指），
+ * 防止指尖或大拇指在腰射与机瞄时向上探出枪管/照门视野。
+ */
+export function applyFpFingerRestCurl(
+  armRoot: THREE.Object3D,
+  side: "L" | "R",
+  curl: { index?: number; others?: number; thumb?: number },
+): void {
+  const getBone = (i: number) => {
+    const raw = `Bone_${side}.${String(i).padStart(3, "0")}`
+    return armRoot.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(raw)) ?? armRoot.getObjectByName(raw) ?? null
+  }
+  const applyChain = (startIdx: number, amount: number, weights: [number, number, number], axis: THREE.Vector3) => {
+    if (!amount) return
+    for (let k = 0; k < 3; k++) {
+      const b = getBone(startIdx + k)
+      if (!b) continue
+      b.quaternion.multiply(_q.setFromAxisAngle(axis, -amount * weights[k]))
+    }
+  }
+  const zAxis = new THREE.Vector3(0, 0, 1)
+  const xAxis = new THREE.Vector3(1, 0, 0)
+  if (curl.index) applyChain(5, curl.index, [0.85, 0.9, 0.7], zAxis)
+  if (curl.others) {
+    applyChain(9, curl.others, [0.8, 1.0, 0.7], zAxis)
+    applyChain(13, curl.others, [0.8, 1.0, 0.7], zAxis)
+    applyChain(17, curl.others, [0.8, 1.0, 0.7], zAxis)
+  }
+  if (curl.thumb) applyChain(20, curl.thumb, [0.65, 0.85, 0.6], xAxis)
 }
 
 export interface FpWeaponNodes {
@@ -498,8 +541,8 @@ export class FpWeaponController {
       const seatBump = p > 0.62 && p < 0.72 ? Math.sin(((p - 0.62) / 0.1) * Math.PI) : 0
       const rackBump = p > 0.78 && p < 0.88 ? Math.sin(((p - 0.78) / 0.1) * Math.PI) : 0
 
-      this.outPos.set(-0.028 * hold, -0.026 * hold + seatBump * 0.022, 0.018 * hold + rackBump * 0.018)
-      this.outRot.set(0.1 * hold + seatBump * 0.07, 0.08 * hold, 0.34 * hold - rackBump * 0.12)
+      this.outPos.set(-0.032 * hold, 0.052 * hold + seatBump * 0.024, 0.022 * hold + rackBump * 0.018)
+      this.outRot.set(0.14 * hold + seatBump * 0.07, 0.1 * hold, 0.36 * hold - rackBump * 0.12)
 
       if (p >= 0.22 && this.lastCueStage < 1) { this.lastCueStage = 1; audioCue = "magOut" }
       else if (p >= 0.62 && this.lastCueStage < 2) { this.lastCueStage = 2; audioCue = "magIn" }
@@ -524,8 +567,8 @@ export class FpWeaponController {
       }
       const rack = p >= 0.78 && p <= 0.92 ? Math.sin(((p - 0.78) / 0.14) * Math.PI) : 0
 
-      this.outPos.set(-0.02 * hold, 0.012 * hold + shellJolt * 0.016, 0.022 * hold + rack * 0.02)
-      this.outRot.set(0.18 * hold + shellJolt * 0.06, 0.07 * hold, -0.44 * hold + rack * 0.22)
+      this.outPos.set(-0.024 * hold, 0.042 * hold + shellJolt * 0.018, 0.024 * hold + rack * 0.022)
+      this.outRot.set(0.2 * hold + shellJolt * 0.06, 0.08 * hold, -0.44 * hold + rack * 0.24)
     } else {
       const tiltIn = segLerp(p, 0, 0.14)
       const tiltOut = 1 - segLerp(p, 0.9, 1.0)
@@ -533,8 +576,8 @@ export class FpWeaponController {
       const seatBump = p > 0.58 && p < 0.68 ? Math.sin(((p - 0.58) / 0.1) * Math.PI) : 0
       const boltBump = p > 0.74 && p < 0.88 ? Math.sin(((p - 0.74) / 0.14) * Math.PI) : 0
 
-      this.outPos.set(-0.026 * hold, -0.02 * hold + seatBump * 0.02, 0.02 * hold + boltBump * 0.016)
-      this.outRot.set(0.1 * hold + seatBump * 0.06, 0.08 * hold, 0.32 * hold - boltBump * 0.12)
+      this.outPos.set(-0.026 * hold, 0.045 * hold + seatBump * 0.02, 0.022 * hold + boltBump * 0.016)
+      this.outRot.set(0.12 * hold + seatBump * 0.06, 0.09 * hold, 0.34 * hold - boltBump * 0.12)
 
       if (p >= 0.2 && this.lastCueStage < 1) { this.lastCueStage = 1; audioCue = "magOut" }
       else if (p >= 0.58 && this.lastCueStage < 2) { this.lastCueStage = 2; audioCue = "magIn" }
@@ -579,7 +622,7 @@ export class FpWeaponController {
 
       if (this.weaponId === "shotgun" && pumpAnim > 0) {
         const s = Math.sin(pumpAnim * Math.PI)
-        const stroke = 0.16 * s
+        const stroke = 0.21 * s
         if (this.pump && this.pumpHomePos) {
           this.pump.position.z = this.pumpHomePos.z + stroke
         }
@@ -617,16 +660,16 @@ export class FpWeaponController {
         this.solveLeftLocal(camera, this.tmpLocalP, this.homeLQ, 0.7)
       } else if (p < 0.44) {
         const t = segLerp(p, 0.22, 0.44)
-        this.moveMagRelative(0, -0.42 * t, 0.06 * t, -0.22 * t)
-        this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.06 * t, -0.42 * t, 0.06 * t))
+        this.moveMagRelative(0, -0.24 * t, 0.05 * t, -0.28 * t)
+        this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.04 * t, -0.24 * t, 0.05 * t))
         if (this.magazine && p > 0.41) this.magazine.visible = false
         this.solveLeftLocal(camera, this.tmpLocalP, this.homeLQ, 0.8)
       } else if (p < 0.64) {
         const t = segLerp(p, 0.46, 0.64)
         const invT = 1 - t
         if (this.magazine) this.magazine.visible = p >= 0.47
-        this.moveMagRelative(0, -0.42 * invT, 0.06 * invT, -0.22 * invT)
-        this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.06 * invT, -0.42 * invT, 0.06 * invT))
+        this.moveMagRelative(0, -0.24 * invT, 0.05 * invT, -0.28 * invT)
+        this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.04 * invT, -0.24 * invT, 0.05 * invT))
         this.solveLeftLocal(camera, this.tmpLocalP, this.homeLQ, 0.8)
       } else if (p < 0.88) {
         // 伸向 AK 拉机柄并拉回释放
@@ -683,16 +726,16 @@ export class FpWeaponController {
       this.solveLeftLocal(camera, this.tmpLocalP, this.homeLQ, 0.7)
     } else if (p < 0.42) {
       const t = segLerp(p, 0.2, 0.42)
-      this.moveMagRelative(0, -0.38 * t, 0.02 * t, 0)
-      this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.04 * t, -0.38 * t, 0.02 * t))
+      this.moveMagRelative(0, -0.24 * t, 0.02 * t, 0)
+      this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.03 * t, -0.24 * t, 0.02 * t))
       if (this.magazine && p > 0.39) this.magazine.visible = false
       this.solveLeftLocal(camera, this.tmpLocalP, this.homeLQ, 0.8)
     } else if (p < 0.62) {
       const t = segLerp(p, 0.44, 0.62)
       const invT = 1 - t
       if (this.magazine) this.magazine.visible = p >= 0.45
-      this.moveMagRelative(0, -0.38 * invT, 0.02 * invT, 0)
-      this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.04 * invT, -0.38 * invT, 0.02 * invT))
+      this.moveMagRelative(0, -0.24 * invT, 0.02 * invT, 0)
+      this.tmpLocalP.copy(this.magGripLocal).add(new THREE.Vector3(-0.03 * invT, -0.24 * invT, 0.02 * invT))
       this.solveLeftLocal(camera, this.tmpLocalP, this.homeLQ, 0.8)
     } else {
       const t = segLerp(p, 0.62, 0.82)

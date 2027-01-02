@@ -6,7 +6,7 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js"
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js"
-import { FpArmIK, FpWeaponController } from "./redline-fp-rig"
+import { applyFpFingerRestCurl, FpArmIK, FpWeaponController } from "./redline-fp-rig"
 import { ENEMY_SPECS, type EnemyKind, type MapId, type WeaponId } from "./redline-types"
 
 const ASSET_BASE = "/play/redline-assets"
@@ -192,12 +192,14 @@ export class RedlineAssetBundle {
 
     const fpName = id === "rifle" ? "ak47" : id === "shotgun" ? "shotgun" : "awm"
 
-    // 针对 74° 视场角与 16:9 黄金构图精确标定（所有坐标均在 weaponPivot / 相机空间，单位米）
+    // 针对 74° 视场角与 16:9 现代战术 FPS 黄金构图精确标定（所有坐标均在 weaponPivot / 相机空间，单位米）
     const specs: Record<
       WeaponId,
       {
         scale: number
         shoulderOffset?: [number, number, number]
+        handOffset?: [number, number, number]
+        fingerCurlL?: { index?: number; others?: number; thumb?: number }
         hipPos: [number, number, number]
         hipRot: [number, number, number]
         tacticalPos: [number, number, number]
@@ -207,30 +209,35 @@ export class RedlineAssetBundle {
       }
     > = {
       rifle: {
-        // AK-47: K=2 空间 ironRear=[0,0.1005,-0.645], GripL=[0,-0.011,-0.8], GripR=[0,-0.095,-0.172]
-        scale: 0.6,
-        hipPos: [0.135, -0.125, -0.08],
-        hipRot: [0.012, 0.042, 0.055],
-        tacticalPos: [0.072, -0.092, -0.045],
-        tacticalRot: [0.018, 0.022, 0.25],
-        adsPos: [0.0, -0.0622, 0.065],
+        // AK-47：前推枪位露出右手握把并缩小近镜透视；左肩大幅下压左收，左手下移托住木护木下缘杜绝指尖挡视线
+        scale: 0.58,
+        shoulderOffset: [-0.2, -0.34, 0.1],
+        handOffset: [0.008, -0.056, 0.025],
+        fingerCurlL: { index: 0.18, others: 0.22, thumb: 0.42 },
+        hipPos: [0.155, -0.132, -0.2],
+        hipRot: [0.012, 0.045, 0.05],
+        tacticalPos: [0.088, -0.098, -0.155],
+        tacticalRot: [0.018, 0.024, 0.24],
+        adsPos: [0.0, -0.0604, 0.05],
         adsRot: [0, 0, 0],
       },
       shotgun: {
-        // M870: K=2 空间 ironRear=[0,0.16,0.0], GripL=[0.012,0.085,-0.236], GripR=[0.038,0.052,+0.505]
-        scale: 0.56,
-        shoulderOffset: [0, -0.22, -0.03],
-        hipPos: [0.118, -0.172, -0.455],
-        hipRot: [0.012, 0.042, 0.055],
-        tacticalPos: [0.062, -0.138, -0.42],
-        tacticalRot: [0.018, 0.022, 0.25],
-        adsPos: [0.0, -0.0902, -0.355],
+        // M870：下压左肩左收、收紧左拇指免挡幽灵环机瞄，前推枪位自然露出右手握把
+        scale: 0.55,
+        shoulderOffset: [-0.16, -0.3, 0.08],
+        handOffset: [0.004, -0.024, 0.01],
+        fingerCurlL: { index: 0.1, others: 0.14, thumb: 0.42 },
+        hipPos: [0.136, -0.174, -0.525],
+        hipRot: [0.012, 0.045, 0.05],
+        tacticalPos: [0.075, -0.14, -0.48],
+        tacticalRot: [0.018, 0.024, 0.24],
+        adsPos: [0.0, -0.0886, -0.365],
         adsRot: [-0.003, 0, 0],
       },
       railgun: {
-        // AWM: K=2 空间 Glass=[0,0.1991,+0.2263], GripL=[0,-0.052,-0.15], GripR=[0,-0.05,+0.575]
+        // AWM：保留经实机验证最佳的黄金构图与自然握持
         scale: 0.54,
-        shoulderOffset: [0, -0.22, -0.03],
+        shoulderOffset: [-0.08, -0.24, 0.03],
         hipPos: [0.126, -0.145, -0.505],
         hipRot: [0.01, 0.04, 0.05],
         tacticalPos: [0.068, -0.112, -0.47],
@@ -280,14 +287,15 @@ export class RedlineAssetBundle {
         }
 
         if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || mName === "arms") {
-          // 专职战术手套与袖口：哑光合成皮革/针织透气网面，绝不泛金属塑料高光
+          // 特种战术手套与深炭橄榄袖口：沉稳哑光皮革与防刮织物，绝不泛塑料白亮
+          m.color.setHex(0x6e757a)
           m.metalness = 0
           m.metalnessMap = null
-          m.roughness = 0.84
+          m.roughness = 0.88
           m.aoMapIntensity = 0.45
-          m.envMapIntensity = 0.85
+          m.envMapIntensity = 0.68
           if (m.normalMap && m.normalScale) {
-            m.normalScale.set(0.85, 0.85)
+            m.normalScale.set(0.88, 0.88)
           }
         } else if (mName.includes("glass")) {
           // AWM 瞄准镜光学镀膜镜片
@@ -310,9 +318,12 @@ export class RedlineAssetBundle {
       mesh.material = Array.isArray(mesh.material) ? updated : updated[0]
     })
 
-    // 先在未缩放的原厂 K=2 骨骼空间初始化左手解析 IK（并应用 shoulderOffset 下压肩袖）
+    // 先在未缩放的原厂 K=2 骨骼空间初始化左手解析 IK（下压肩袖 + 托枪微调 + 收指防挡视线）
     root.updateMatrixWorld(true)
-    const ikL = new FpArmIK(root, "L", sp.shoulderOffset)
+    const ikL = new FpArmIK(root, "L", sp.shoulderOffset, sp.handOffset)
+    if (sp.fingerCurlL) {
+      applyFpFingerRestCurl(root, "L", sp.fingerCurlL)
+    }
 
     // 再整体按标定比例放入 weaponPivot 容器
     const wrapper = new THREE.Group()

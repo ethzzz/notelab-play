@@ -1645,7 +1645,7 @@ export class RedlineEngine {
       }
     }
     if (this.pumpAnim > 0) {
-      this.pumpAnim = Math.max(0, this.pumpAnim - dt * 2.8)
+      this.pumpAnim = Math.max(0, this.pumpAnim - dt * 2.1)
       if (this.shotgunPumpGroup) {
         this.shotgunPumpGroup.position.z = -0.45 + Math.sin(this.pumpAnim * Math.PI) * 0.12
       }
