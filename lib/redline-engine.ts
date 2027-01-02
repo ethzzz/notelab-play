@@ -173,7 +173,7 @@ interface BlastSphere {
 }
 
 interface EnemyBullet {
-  mesh: THREE.Mesh
+  mesh: THREE.Object3D
   x: number
   y: number
   z: number
@@ -345,9 +345,11 @@ export class RedlineEngine {
   // 共享几何与 PBR 材质工厂
   private shardGeo = new THREE.BoxGeometry(0.16, 0.12, 0.2)
   private shellGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.044, 6)
-  private bulletGeo = new THREE.SphereGeometry(0.13, 8, 8)
-  private bulletMatRed = new THREE.MeshBasicMaterial({ color: 0xff4050 })
-  private bulletMatAmber = new THREE.MeshBasicMaterial({ color: 0xffb020 })
+  private bulletCoreGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.78, 6).rotateX(Math.PI / 2)
+  private bulletHaloGeo = new THREE.CylinderGeometry(0.052, 0.036, 0.96, 8).rotateX(Math.PI / 2)
+  private bulletCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff8e1 })
+  private bulletMatRed = new THREE.MeshBasicMaterial({ color: 0xff2a44, transparent: true, opacity: 0.62 })
+  private bulletMatAmber = new THREE.MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.58 })
   private mats: RedlineMaterials
 
   private hudEmitTimer = 0
@@ -1852,12 +1854,17 @@ export class RedlineEngine {
     const vz = (dir.x * sin + dir.z * cos) * speed
     const vy = dir.y * speed
 
-    const mesh = new THREE.Mesh(this.bulletGeo, brightRed ? this.bulletMatRed : this.bulletMatAmber)
-    mesh.position.copy(orig)
-    this.dynamicGroup.add(mesh)
+    const bolt = new THREE.Group()
+    bolt.add(
+      new THREE.Mesh(this.bulletCoreGeo, this.bulletCoreMat),
+      new THREE.Mesh(this.bulletHaloGeo, brightRed ? this.bulletMatRed : this.bulletMatAmber),
+    )
+    bolt.position.copy(orig)
+    bolt.lookAt(orig.x + vx, orig.y + vy, orig.z + vz)
+    this.dynamicGroup.add(bolt)
 
     this.enemyBullets.push({
-      mesh,
+      mesh: bolt,
       x: orig.x,
       y: orig.y,
       z: orig.z,
