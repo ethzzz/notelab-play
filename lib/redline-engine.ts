@@ -1,10 +1,16 @@
-// 《赤线突击》（Redline Breach）Three.js 3D 第一人称单机 FPS 引擎
-// - 日光粗野主义 PBR 建筑竞技场（NormalMap 清水混凝土 / 天窗采光格栅 / 踢脚钢线 / 跳板 / 爆破油桶 / 战地补给）；
-// - 3 把零方块化倒角 CNC + 车削枪管 3D 第一人称武器（三点视图棚灯、枪机往复回膛、泵动左手联动、全息透光瞄具与物理抛壳）；
-// - 4 类多关节机械战兵 + 赤铁霸主首领、独立爆头判定、受损敌兵投影血条、360° 旋转小地图雷达与多杀播报。
+// 《赤线突击》（Redline Breach）写实 3D 第一人称单机 FPS 引擎
+// - 真实高模 GLB 枪械（AK-47 / M3-12 破门霰弹 / AWP 战术狙击）+ 惯性摆枪 + 交叉火焰枪口焰 + 硝烟 + 物理抛壳；
+// - Mixamo 骨骼蒙皮与动作捕捉士兵（AnimationMixer 跑/走/待机 + 右手骨骼挂载真实枪械）；
+// - Poly Haven CC0 实拍 1K HDRI 光照反射 + 照片扫描混凝土/波纹钢 PBR + 实扫防撞护栏/爆炸油桶/军用木箱/弹药补给箱；
+// - EffectComposer + UnrealBloomPass + OutputPass 现代后处理管线、体积天窗丁达尔光柱、漂浮微尘与真实墙面弹孔贴花。
 
 import * as THREE from "three"
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js"
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js"
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js"
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js"
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js"
+import { ensureUv2, RedlineAssetBundle, type WeaponRigInstance } from "./redline-assets"
 import { redlineAudio } from "./redline-audio"
 import {
   RedlineHudCanvas,
@@ -99,10 +105,15 @@ interface EnemyUnit {
   id: number
   kind: EnemyKind
   group: THREE.Group
-  legL: THREE.Group
-  legR: THREE.Group
-  headMesh: THREE.Mesh
-  visorMesh: THREE.Mesh
+  legL: THREE.Group | null
+  legR: THREE.Group | null
+  mixer: THREE.AnimationMixer | null
+  actions: {
+    idle: THREE.AnimationAction | null
+    walk: THREE.AnimationAction | null
+    run: THREE.AnimationAction | null
+  } | null
+  activeClip: "idle" | "walk" | "run"
   haloRing: THREE.Mesh | null
   flashMats: THREE.MeshStandardMaterial[]
   laserLine: THREE.Line
@@ -120,6 +131,16 @@ interface EnemyUnit {
   walkPhase: number
   hitFlash: number
   alive: boolean
+}
+
+interface SmokePuff {
+  sprite: THREE.Sprite
+  vx: number
+  vy: number
+  vz: number
+  life: number
+  maxLife: number
+  baseScale: number
 }
 
 interface BarrelObj {
@@ -223,22 +244,30 @@ function clamp(v: number, lo: number, hi: number): number {
 export class RedlineEngine {
   private webglCanvas: HTMLCanvasElement
   private renderer: THREE.WebGLRenderer
+  private composer: EffectComposer | null = null
+  private bloomPass: UnrealBloomPass | null = null
   private scene: THREE.Scene
   private camera: THREE.PerspectiveCamera
   private hudCanvas: RedlineHudCanvas
   private cb: RedlineCallbacks
+  private assets: RedlineAssetBundle
+  private assetsReady = false
+  private assetsProgress = 0
+  private disposed = false
 
   private arenaGroup = new THREE.Group()
   private dynamicGroup = new THREE.Group()
   private weaponPivot = new THREE.Group()
   private weaponModels: Record<WeaponId, THREE.Group>
+  private weaponRigs: Partial<Record<WeaponId, WeaponRigInstance>> = {}
   private rifleBoltMesh: THREE.Mesh | null = null
   private rifleAmmoLedMat: THREE.MeshBasicMaterial | null = null
   private shotgunPumpGroup: THREE.Group | null = null
   private railCoreMat: THREE.MeshBasicMaterial | null = null
   private vaultReactorRing: THREE.Mesh | null = null
+  private dustPoints: THREE.Points | null = null
   private muzzleLight: THREE.PointLight
-  private muzzleFlashMesh: THREE.Mesh
+  private muzzleFlashMesh: THREE.Group
 
   private raf = 0
   private lastTs = 0
@@ -265,6 +294,8 @@ export class RedlineEngine {
   private stepAccum = 0
   private weaponKickZ = 0
   private weaponKickRot = 0
+  private weaponSwayX = 0
+  private weaponSwayY = 0
   private boltAnim = 0
   private pumpAnim = 0
   private swapAnim = 0
@@ -306,6 +337,8 @@ export class RedlineEngine {
   private enemyBullets: EnemyBullet[] = []
   private tracers: TracerBeam[] = []
   private shards: ShardParticle[] = []
+  private smokePuffs: SmokePuff[] = []
+  private bulletHoles: THREE.Mesh[] = []
   private nextId = 1
 
   // 得分与反馈
@@ -343,13 +376,15 @@ export class RedlineEngine {
   private isNewBest = false
 
   // 共享几何与 PBR 材质工厂
-  private shardGeo = new THREE.BoxGeometry(0.16, 0.12, 0.2)
+  private shardGeo = new THREE.BoxGeometry(0.14, 0.1, 0.18)
   private shellGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.044, 6)
-  private bulletCoreGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.78, 6).rotateX(Math.PI / 2)
-  private bulletHaloGeo = new THREE.CylinderGeometry(0.052, 0.036, 0.96, 8).rotateX(Math.PI / 2)
-  private bulletCoreMat = new THREE.MeshBasicMaterial({ color: 0xfff8e1 })
-  private bulletMatRed = new THREE.MeshBasicMaterial({ color: 0xff2a44, transparent: true, opacity: 0.62 })
-  private bulletMatAmber = new THREE.MeshBasicMaterial({ color: 0xff8c1a, transparent: true, opacity: 0.58 })
+  private bulletCoreGeo = new THREE.CylinderGeometry(0.013, 0.013, 0.72, 6).rotateX(Math.PI / 2)
+  private bulletHaloGeo = new THREE.ConeGeometry(0.028, 0.88, 8).rotateX(-Math.PI / 2)
+  private bulletCoreMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb })
+  private bulletMatRed = new THREE.MeshBasicMaterial({ color: 0xff2e44, transparent: true, opacity: 0.52 })
+  private bulletMatAmber = new THREE.MeshBasicMaterial({ color: 0xff9224, transparent: true, opacity: 0.48 })
+  private bulletHoleGeo = new THREE.PlaneGeometry(0.19, 0.19)
+  private bulletHoleMat: THREE.MeshBasicMaterial
   private mats: RedlineMaterials
 
   private hudEmitTimer = 0
@@ -369,33 +404,56 @@ export class RedlineEngine {
     })
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 0.94
+    this.renderer.toneMappingExposure = 1.02
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
     this.scene = new THREE.Scene()
-    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.06, 195)
+    this.camera = new THREE.PerspectiveCamera(BASE_FOV, 16 / 9, 0.05, 195)
     this.camera.rotation.order = "YXZ"
     this.scene.add(this.camera)
     this.scene.add(this.arenaGroup)
     this.scene.add(this.dynamicGroup)
 
+    // 先用 RoomEnvironment 兜底，待 Poly Haven 实拍 1K HDRI 加载完成后自动无缝切换为实景环境反射！
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
     this.scene.environment = envTex
     pmrem.dispose()
 
-    // 创建高精度 PBR 材质系统（含低噪缎面枪钢与切线空间建筑法线）
+    // 初始化真实高模 GLB / Poly Haven CC0 资产包 + 兜底 PBR 材质工厂
+    this.assets = new RedlineAssetBundle(this.renderer)
     this.mats = createRedlineMaterials()
+    this.bulletHoleMat = new THREE.MeshBasicMaterial({
+      map: this.assets.bulletHoleTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    })
 
-    // 精致两向冷暖轮廓微棚灯（高对比勾勒枪械金属倒角边缘，不过曝洗白深钛枪身！）
-    const vmRim = new THREE.PointLight(0xdbeafe, 0.92, 2.2, 2)
-    vmRim.position.set(-0.46, 0.34, -0.22)
-    const vmKey = new THREE.PointLight(0xfff1dc, 0.72, 2.2, 2)
-    vmKey.position.set(0.42, 0.38, -0.14)
+    // 现代 FPS 后处理管线（RenderPass + 温和 HDR 高光辉光 UnrealBloomPass + ACES OutputPass）
+    try {
+      const comp = new EffectComposer(this.renderer)
+      comp.addPass(new RenderPass(this.scene, this.camera))
+      const bloom = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.24, 0.36, 1.12)
+      comp.addPass(bloom)
+      comp.addPass(new OutputPass())
+      this.composer = comp
+      this.bloomPass = bloom
+    } catch {
+      this.composer = null
+    }
+
+    // 精致冷暖近距视角补光（让高模枪械木托、枪钢拉丝与狙击镜在暗角也有立体轮廓光）
+    const vmRim = new THREE.PointLight(0xcfe4ff, 0.85, 2.4, 2)
+    vmRim.position.set(-0.48, 0.36, -0.22)
+    const vmKey = new THREE.PointLight(0xffefd8, 0.78, 2.4, 2)
+    vmKey.position.set(0.42, 0.4, -0.14)
     this.camera.add(vmRim, vmKey)
 
     this.camera.add(this.weaponPivot)
+    // 首帧占位武器，待 GLB 预加载完成后自动切换为 1.2w~1.8w 面真实高模 AK-47 / M3-12 / AWP！
     const rifleRig = buildViewmodelRifle(this.mats)
     const shotgunRig = buildViewmodelShotgun(this.mats)
     const railgunRig = buildViewmodelRailgun(this.mats)
@@ -411,13 +469,26 @@ export class RedlineEngine {
     for (const id of WEAPON_ORDER) {
       this.weaponPivot.add(this.weaponModels[id])
     }
-    this.muzzleLight = new THREE.PointLight(0xffb84d, 0, 10)
-    this.muzzleLight.position.set(0.24, -0.14, -1.05)
+    this.muzzleLight = new THREE.PointLight(0xffa94d, 0, 12)
+    this.muzzleLight.position.set(0.22, -0.14, -1.05)
     this.camera.add(this.muzzleLight)
 
-    const flashMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3, transparent: true, opacity: 0.92 })
-    this.muzzleFlashMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), flashMat)
-    this.muzzleFlashMesh.visible = false
+    // 真实体积交叉火球枪口焰（三面正交柔和火焰贴图 + AdditiveBlending）
+    const flashGroup = new THREE.Group()
+    const flashMat = new THREE.MeshBasicMaterial({
+      map: this.assets.muzzleFlashTex,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+    for (const rot of [[0, 0, 0], [0, Math.PI / 2, 0], [Math.PI / 2, 0, 0]] as const) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), flashMat)
+      plane.rotation.set(rot[0], rot[1], rot[2])
+      flashGroup.add(plane)
+    }
+    flashGroup.visible = false
+    this.muzzleFlashMesh = flashGroup
     this.weaponPivot.add(this.muzzleFlashMesh)
     this.syncWeaponVisibility()
 
@@ -426,16 +497,58 @@ export class RedlineEngine {
     this.bindEvents()
     this.emitHud()
 
+    // 异步流式加载全部高模 GLB、骨骼士兵、实拍 HDRI 与照片扫描贴图/道具
+    this.assets
+      .preloadCore((ratio) => {
+        if (this.disposed) return
+        this.assetsProgress = ratio
+        this.emitHud()
+      })
+      .then(() => {
+        if (this.disposed) return
+        this.mountRealisticWeapons()
+        this.assetsReady = true
+        this.assetsProgress = 1
+        this.loadArena(this.mapId)
+        this.emitHud()
+      })
+      .catch(() => {
+        if (this.disposed) return
+        this.assetsReady = true
+        this.assetsProgress = 1
+        this.emitHud()
+      })
+
     this.lastTs = performance.now()
     this.raf = requestAnimationFrame(this.tick)
   }
 
+  private mountRealisticWeapons(): void {
+    for (const id of WEAPON_ORDER) {
+      const rig = this.assets.buildFirstPersonWeapon(id)
+      if (!rig) continue
+      this.weaponPivot.remove(this.weaponModels[id])
+      this.weaponModels[id] = rig.group
+      this.weaponRigs[id] = rig
+      this.weaponPivot.add(rig.group)
+    }
+    this.rifleBoltMesh = null
+    this.rifleAmmoLedMat = null
+    this.shotgunPumpGroup = null
+    this.railCoreMat = null
+    this.syncWeaponVisibility()
+  }
+
   destroy(): void {
+    this.disposed = true
     cancelAnimationFrame(this.raf)
     this.unbindEvents()
     this.exitPointerLock()
     this.clearDynamic()
+    this.composer?.dispose()
+    this.assets.dispose()
     this.mats.dispose()
+    this.bulletHoleMat.dispose()
     this.renderer.dispose()
   }
 
@@ -444,6 +557,8 @@ export class RedlineEngine {
     const w = Math.max(300, rect.width || window.innerWidth)
     const h = Math.max(240, rect.height || window.innerHeight)
     this.renderer.setSize(w, h, false)
+    this.composer?.setSize(w, h)
+    this.bloomPass?.resolution.set(w, h)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
     this.hudCanvas.resize()
@@ -704,83 +819,103 @@ export class RedlineEngine {
 
   // ==================== 场景、跳板、油桶与 3D 枪械建模 ====================
 
+  private applyMapHdri(id: MapId): void {
+    void this.assets.loadMapHdri(id).then((hdri) => {
+      if (this.disposed || !hdri || this.mapId !== id) return
+      this.scene.environment = hdri.env
+      if (id === "skybridge") {
+        this.scene.background = hdri.bg
+        this.scene.backgroundBlurriness = 0.02
+        this.scene.backgroundIntensity = 0.95
+      } else if (id === "vault") {
+        this.scene.background = hdri.bg
+        this.scene.backgroundBlurriness = 0.35
+        this.scene.backgroundIntensity = 0.28
+      } else {
+        this.scene.background = hdri.bg
+        this.scene.backgroundBlurriness = 0.18
+        this.scene.backgroundIntensity = 0.72
+      }
+    })
+  }
+
   private loadArena(id: MapId): void {
     this.mapId = id
     this.mapDef = ARENA_MAPS[id]
     this.clearGroup(this.arenaGroup)
     this.jumpPads = []
     this.vaultReactorRing = null
+    this.dustPoints = null
 
     const m = this.mapDef
     const isDark = id === "vault"
+    const isSunset = id === "skybridge"
 
     this.scene.background = new THREE.Color(m.skyHorizon)
     this.scene.fog = new THREE.FogExp2(m.fogColor, m.fogDensity)
+    this.applyMapHdri(id)
 
-    const skyGeo = new THREE.SphereGeometry(135, 24, 16)
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: {
-        topCol: { value: new THREE.Color(m.skyTop) },
-        horCol: { value: new THREE.Color(m.skyHorizon) },
-      },
-      vertexShader: `
-        varying vec3 vPos;
-        void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
-      `,
-      fragmentShader: `
-        uniform vec3 topCol;
-        uniform vec3 horCol;
-        varying vec3 vPos;
-        void main() {
-          float h = clamp(normalize(vPos).y * 1.45, 0.0, 1.0);
-          vec3 col = mix(horCol, topCol, pow(h, 0.65));
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    })
-    this.arenaGroup.add(new THREE.Mesh(skyGeo, skyMat))
-
-    const hemi = new THREE.HemisphereLight(isDark ? 0x64748b : 0xdbeafe, isDark ? 0x16141c : 0x475569, isDark ? 0.72 : 0.66)
+    // 真实写实光照：克制低饱和半球天光 + 强定向低角度暖阳（投射 2048px 清晰建筑斜长投影！）
+    const hemi = new THREE.HemisphereLight(
+      isDark ? 0x475569 : isSunset ? 0xffcaa0 : 0xcad6e4,
+      isDark ? 0x0f1116 : 0x3b3a38,
+      isDark ? 0.38 : 0.45,
+    )
     this.arenaGroup.add(hemi)
-    const sun = new THREE.DirectionalLight(m.sunColor, isDark ? 1.4 : 1.62)
+    const sun = new THREE.DirectionalLight(m.sunColor, isDark ? 1.45 : isSunset ? 2.15 : 1.95)
     sun.position.set(m.sunPos[0], m.sunPos[1], m.sunPos[2])
     sun.castShadow = true
-    sun.shadow.mapSize.set(1024, 1024)
+    sun.shadow.mapSize.set(2048, 2048)
     sun.shadow.camera.near = 2
-    sun.shadow.camera.far = 95
-    const sExt = Math.max(m.halfW, m.halfD) + 6
+    sun.shadow.camera.far = 105
+    const sExt = Math.max(m.halfW, m.halfD) + 8
     sun.shadow.camera.left = -sExt
     sun.shadow.camera.right = sExt
     sun.shadow.camera.top = sExt
     sun.shadow.camera.bottom = -sExt
-    sun.shadow.bias = -0.0008
+    sun.shadow.bias = -0.0005
+    sun.shadow.normalBias = 0.025
     this.arenaGroup.add(sun)
 
-    // PBR 清水混凝土拼接地板（带法线缝隙与粗糙度差异）
-    const floorMat = this.mats.makeFloorMaterial(isDark, Math.round(m.halfW * 0.65), Math.round(m.halfD * 0.65))
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(m.halfW * 2, m.halfD * 2), floorMat)
+    // Poly Haven 1K 实扫磨损工业混凝土地面（含真实 AO + Normal + Roughness）
+    const floorTint = isDark ? 0x5c626c : isSunset ? 0xc8beb5 : 0xbac0c6
+    const floorMat = this.assets.ready
+      ? this.assets.createFloorMaterial(Math.round(m.halfW * 0.55), Math.round(m.halfD * 0.55), floorTint)
+      : this.mats.makeFloorMaterial(isDark, Math.round(m.halfW * 0.65), Math.round(m.halfD * 0.65))
+    const floorGeo = ensureUv2(new THREE.PlaneGeometry(m.halfW * 2, m.halfD * 2))
+    const floor = new THREE.Mesh(floorGeo, floorMat)
     floor.rotation.x = -Math.PI / 2
     floor.receiveShadow = true
     this.arenaGroup.add(floor)
 
-    // 鲜红中轴与侧翼战术引导线
-    const stripeMat = new THREE.MeshBasicMaterial({ color: m.accentColor })
-    const centerStripe = new THREE.Mesh(new THREE.PlaneGeometry(0.42, m.halfD * 1.85), stripeMat)
-    centerStripe.rotation.x = -Math.PI / 2
-    centerStripe.position.y = 0.015
-    this.arenaGroup.add(centerStripe)
+    // 淡化旧化工业黄灰战术通道标线（彻底替代廉价高饱和纯红大色条！）
+    const paintMat = new THREE.MeshStandardMaterial({
+      color: isSunset ? 0x9a6338 : 0x7a6946,
+      roughness: 0.88,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.42,
+    })
     for (const side of [-1, 1]) {
-      const sideStripe = new THREE.Mesh(new THREE.PlaneGeometry(0.18, m.halfD * 1.65), stripeMat)
-      sideStripe.rotation.x = -Math.PI / 2
-      sideStripe.position.set(side * (m.halfW - 3.5), 0.015, 0)
-      this.arenaGroup.add(sideStripe)
+      const laneLine = new THREE.Mesh(new THREE.PlaneGeometry(0.14, m.halfD * 1.7), paintMat)
+      laneLine.rotation.x = -Math.PI / 2
+      laneLine.position.set(side * 4.4, 0.012, 0)
+      laneLine.receiveShadow = true
+      this.arenaGroup.add(laneLine)
     }
 
-    // 围墙 + 暗钢防撞踢脚线 + 内侧腰线
-    const wallMat = isDark ? this.mats.concreteDark : this.mats.ceramicWhite
-    const trimMat = new THREE.MeshStandardMaterial({ color: m.accentColor, roughness: 0.3, metalness: 0.25 })
+    // 围墙：Poly Haven 1K 实扫浇筑混凝土墙板 + 重工业暗钢踢脚与水平钢桁腰带
+    const wallTint = isDark ? 0x525760 : isSunset ? 0xbfb5ac : 0xaeb5bc
+    const steelAccent = new THREE.MeshStandardMaterial({
+      color: 0x22272f,
+      roughness: 0.48,
+      metalness: 0.78,
+    })
+    const rustStripeMat = new THREE.MeshStandardMaterial({
+      color: isDark ? 0x6e232b : 0x7c342b,
+      roughness: 0.65,
+      metalness: 0.35,
+    })
     const wallSpecs: Array<[number, number, number, number, number, number]> = [
       [0, m.wallH / 2, -m.halfD - 0.5, m.halfW * 2 + 2, m.wallH, 1],
       [0, m.wallH / 2, m.halfD + 0.5, m.halfW * 2 + 2, m.wallH, 1],
@@ -788,121 +923,188 @@ export class RedlineEngine {
       [m.halfW + 0.5, m.wallH / 2, 0, 1, m.wallH, m.halfD * 2 + 2],
     ]
     for (const [x, y, z, w, h, d] of wallSpecs) {
-      const wm = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat)
+      const span = Math.max(w, d)
+      const wmMat = this.assets.ready
+        ? this.assets.createWallMaterial(Math.max(2, Math.round(span / 4.5)), Math.max(1, Math.round(h / 4)), wallTint)
+        : (isDark ? this.mats.concreteDark : this.mats.concreteLight)
+      const wm = new THREE.Mesh(ensureUv2(new THREE.BoxGeometry(w, h, d)), wmMat)
       wm.position.set(x, y, z)
       wm.receiveShadow = true
       this.arenaGroup.add(wm)
     }
 
+    // 墙脚防撞钢护裙与深工业锈红腰线（克制低饱和，写实厂房质感）
     for (const z of [-m.halfD + 0.08, m.halfD - 0.08]) {
-      const t = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.24, 0.14), trimMat)
-      t.position.set(0, 2.8, z)
-      const base = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.34, 0.2), this.mats.darkSteelTrim)
-      base.position.set(0, 0.17, z)
-      this.arenaGroup.add(t, base)
+      const base = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.42, 0.22), steelAccent)
+      base.position.set(0, 0.21, z)
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.16, 0.12), rustStripeMat)
+      trim.position.set(0, 2.85, z)
+      this.arenaGroup.add(base, trim)
     }
     for (const x of [-m.halfW + 0.08, m.halfW - 0.08]) {
-      const t = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, m.halfD * 2), trimMat)
-      t.position.set(x, 2.8, 0)
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.34, m.halfD * 2), this.mats.darkSteelTrim)
-      base.position.set(x, 0.17, 0)
-      this.arenaGroup.add(t, base)
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, m.halfD * 2), steelAccent)
+      base.position.set(x, 0.21, 0)
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, m.halfD * 2), rustStripeMat)
+      trim.position.set(x, 2.85, 0)
+      this.arenaGroup.add(base, trim)
     }
 
-    // 高空工字钢横梁 + 采光天窗灯带（增强工业空间纵深感）
-    const beamMat = this.mats.darkSteelTrim
+    // 高空重型钢梁 + 工业灯罩 + 斜射体积丁达尔阳光光柱（Atrium / Vault）
+    const lampGlowMat = new THREE.MeshBasicMaterial({ color: isDark ? 0xffdfb0 : 0xfff5e4 })
+    const godRayMat = new THREE.MeshBasicMaterial({
+      color: isDark ? 0xffd2a6 : 0xfff0d4,
+      transparent: true,
+      opacity: isDark ? 0.045 : 0.055,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+
     for (let bz = -m.halfD + 6; bz <= m.halfD - 6; bz += 10) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.52, 0.68), beamMat)
-      beam.position.set(0, m.wallH - 0.26, bz)
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 2, 0.56, 0.72), steelAccent)
+      beam.position.set(0, m.wallH - 0.28, bz)
       beam.castShadow = true
       this.arenaGroup.add(beam)
 
       if (m.wallH >= 8) {
-        const fixture = new THREE.Mesh(new THREE.BoxGeometry(m.halfW * 1.15, 0.12, 0.9), beamMat)
-        fixture.position.set(0, m.wallH - 0.12, bz + 5)
-        const lightStrip = new THREE.Mesh(new THREE.PlaneGeometry(m.halfW * 1.08, 0.58), this.mats.skylightGlow)
-        lightStrip.rotation.x = Math.PI / 2
-        lightStrip.position.set(0, m.wallH - 0.19, bz + 5)
-        this.arenaGroup.add(fixture, lightStrip)
+        for (const lx of [-8.5, 0, 8.5]) {
+          const hood = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.16, 0.72), steelAccent)
+          hood.position.set(lx, m.wallH - 0.18, bz + 5)
+          const tube = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 0.44), lampGlowMat)
+          tube.rotation.x = Math.PI / 2
+          tube.position.set(lx, m.wallH - 0.27, bz + 5)
+          this.arenaGroup.add(hood, tube)
+        }
+        // 斜向丁达尔天窗光束（制造空气纵深与大气透视！）
+        if (Math.abs(bz) <= 14) {
+          const shaft = new THREE.Mesh(new THREE.PlaneGeometry(7.5, m.wallH * 1.12), godRayMat)
+          shaft.position.set(-2.2, m.wallH * 0.48, bz + 4)
+          shaft.rotation.z = -0.26
+          shaft.rotation.y = 0.18
+          this.arenaGroup.add(shaft)
+        }
       }
     }
 
-    // 掩体、立柱与二层制高点（全套 PBR 材质 + 钢制柱脚、顶缘包边与防撞护角）
-    const matMap: Record<BoxBlock["material"], THREE.Material> = {
-      concrete: isDark ? this.mats.concreteDark : this.mats.concreteLight,
-      white: this.mats.ceramicWhite,
-      steel: this.mats.steelCorrugated,
-      red: this.mats.enamelRed,
-      crate: this.mats.crateMetal,
-      pillar: isDark ? this.mats.concreteDark : this.mats.concreteLight,
+    // 漂浮空气微尘粒子（在阳光与 HDRI 照射下带来真实电影级空气感）
+    const dustCount = 160
+    const dustPos = new Float32Array(dustCount * 3)
+    for (let i = 0; i < dustCount; i++) {
+      dustPos[i * 3] = (Math.random() - 0.5) * m.halfW * 1.8
+      dustPos[i * 3 + 1] = 0.6 + Math.random() * (m.wallH - 1.2)
+      dustPos[i * 3 + 2] = (Math.random() - 0.5) * m.halfD * 1.8
     }
+    const dustGeo = new THREE.BufferGeometry()
+    dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPos, 3))
+    const dustMat = new THREE.PointsMaterial({
+      color: isSunset ? 0xffd7b0 : 0xe2e8f0,
+      size: 0.085,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    })
+    this.dustPoints = new THREE.Points(dustGeo, dustMat)
+    this.arenaGroup.add(this.dustPoints)
+
+    // 掩体、立柱与二层制高点：优先使用 Poly Haven 实扫 3D 护栏 / 军用木箱与实扫 PBR 混凝土/波纹钢板！
+    const blockConcreteMat = this.assets.ready
+      ? this.assets.createWallMaterial(2, 2, isDark ? 0x5c636e : 0xb5bcc4)
+      : (isDark ? this.mats.concreteDark : this.mats.concreteLight)
+    const blockSteelMat = this.assets.ready
+      ? this.assets.createSteelMaterial(2, 1, isDark ? 0x5a6470 : 0x7a8592)
+      : this.mats.steelCorrugated
+    const blockRedSteelMat = this.assets.ready
+      ? this.assets.createSteelMaterial(2, 1, 0x8f3a36)
+      : this.mats.enamelRed
+
     for (const b of m.blocks) {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), matMap[b.material])
+      // 1) 低矮防弹掩体（white）→ 替换为真实照片扫描混凝土公路防撞护栏（Concrete Road Barrier 02）！
+      if (this.assets.ready && b.material === "white" && b.h <= 1.6) {
+        const barrier = this.assets.cloneBarrier(b.w, b.h, b.d)
+        if (barrier) {
+          barrier.position.set(b.x, b.y, b.z)
+          this.arenaGroup.add(barrier)
+          continue
+        }
+      }
+
+      // 2) 战术补给箱掩体（crate）→ 替换为真实照片扫描旧化军用木箱堆叠（Old Military Crate）！
+      if (this.assets.ready && b.material === "crate") {
+        const crateStack = this.assets.cloneCrateStack(b.w, b.h, b.d)
+        if (crateStack) {
+          crateStack.position.set(b.x, b.y, b.z)
+          this.arenaGroup.add(crateStack)
+          continue
+        }
+      }
+
+      // 3) 建筑立柱、二层制高点、防爆钢板与集装箱 → 按实际尺寸等比平铺照片扫描 PBR 贴图
+      let chosenMat: THREE.Material
+      if (b.material === "steel") {
+        chosenMat = blockSteelMat
+      } else if (b.material === "red") {
+        chosenMat = blockRedSteelMat
+      } else if (b.material === "pillar" && this.assets.ready) {
+        chosenMat = this.assets.createWallMaterial(1, Math.max(1, Math.round(b.h / 2.6)), isDark ? 0x5d646f : 0xb2b9c2)
+      } else {
+        chosenMat = blockConcreteMat
+      }
+
+      const mesh = new THREE.Mesh(ensureUv2(new THREE.BoxGeometry(b.w, b.h, b.d)), chosenMat)
       mesh.position.set(b.x, b.y + b.h / 2, b.z)
       mesh.castShadow = true
       mesh.receiveShadow = true
       this.arenaGroup.add(mesh)
 
       if (b.material === "pillar") {
-        // 暗钢底座基脚 + 猩红腰环 + 四角纵钢骨条
-        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.26, 0.36, b.d + 0.26), this.mats.darkSteelTrim)
-        plinth.position.set(b.x, b.y + 0.18, b.z)
-        const ring = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.26, b.d + 0.12), trimMat)
-        ring.position.set(b.x, 3.1, b.z)
-        this.arenaGroup.add(plinth, ring)
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.28, 0.42, b.d + 0.28), steelAccent)
+        plinth.position.set(b.x, b.y + 0.21, b.z)
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.18, b.d + 0.14), rustStripeMat)
+        collar.position.set(b.x, 3.1, b.z)
+        this.arenaGroup.add(plinth, collar)
         for (const cx of [-1, 1]) {
           for (const cz of [-1, 1]) {
-            const rib = new THREE.Mesh(new THREE.BoxGeometry(0.16, b.h, 0.16), this.mats.darkSteelTrim)
+            const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, b.h, 0.18), steelAccent)
             rib.position.set(b.x + cx * (b.w / 2 - 0.02), b.y + b.h / 2, b.z + cz * (b.d / 2 - 0.02))
             this.arenaGroup.add(rib)
           }
         }
       } else if (b.walkable && b.h >= 2.5) {
-        // 二层制高点顶缘钢梁收口
-        const lip = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.16, b.d + 0.12), this.mats.darkSteelTrim)
-        lip.position.set(b.x, b.y + b.h - 0.06, b.z)
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.14, 0.18, b.d + 0.14), steelAccent)
+        lip.position.set(b.x, b.y + b.h - 0.07, b.z)
         this.arenaGroup.add(lip)
-      } else if (b.material === "white" && b.h <= 1.6) {
-        // 前场低矮防弹掩体顶部压钢盖板与底部基座钢条（打破纯白塑料块感）
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.08, 0.11, b.d + 0.08), this.mats.darkSteelTrim)
-        cap.position.set(b.x, b.y + b.h - 0.04, b.z)
-        const foot = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.1, 0.16, b.d + 0.1), this.mats.darkSteelTrim)
-        foot.position.set(b.x, b.y + 0.08, b.z)
-        const redBand = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.04, 0.08, b.d + 0.04), trimMat)
-        redBand.position.set(b.x, b.y + b.h - 0.16, b.z)
-        this.arenaGroup.add(cap, foot, redBand)
       }
     }
 
-    // 赤核禁室中央悬空旋转反应炉光环
+    // 地下禁室中央悬空旋转反应炉光环
     if (id === "vault") {
       const reactorMat = new THREE.MeshStandardMaterial({
         color: 0xe11d48,
         emissive: 0xe11d48,
-        emissiveIntensity: 1.5,
+        emissiveIntensity: 2.1,
         roughness: 0.2,
         metalness: 0.6,
       })
-      const reactor = new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.14, 10, 36), reactorMat)
+      const reactor = new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.12, 10, 36), reactorMat)
       reactor.rotation.x = Math.PI / 2
       reactor.position.set(0, 4.8, 0)
       this.arenaGroup.add(reactor)
       this.vaultReactorRing = reactor
     }
 
-    // 动能弹射跳板（青色发光环 + 倾斜钢台）
-    const padBaseMat = this.mats.darkSteelTrim
-    const padGlowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
+    // 动能弹射跳板（重型钢制发射盘 + 高能青色发光环）
+    const padGlowMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.88 })
     for (const p of m.jumpPads) {
       const pg = new THREE.Group()
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.32, 0.16, 8), padBaseMat)
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.32, 0.16, 12), steelAccent)
       base.position.y = 0.08
+      base.receiveShadow = true
       pg.add(base)
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.075, 8, 20), padGlowMat)
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.065, 8, 24), padGlowMat)
       ring.rotation.x = Math.PI / 2
       ring.position.y = 0.22
       pg.add(ring)
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.19, 8), padGlowMat)
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.18, 12), padGlowMat)
       core.position.y = 0.095
       pg.add(core)
       pg.position.set(p.x, p.y, p.z)
@@ -912,7 +1114,6 @@ export class RedlineEngine {
   }
 
   private spawnArenaBarrels(): void {
-    // 先清理旧油桶，按地图点位刷新全新爆破桶
     for (const b of this.barrels) {
       if (b.alive) this.dynamicGroup.remove(b.mesh)
     }
@@ -923,24 +1124,27 @@ export class RedlineEngine {
     const capGlowMat = new THREE.MeshBasicMaterial({ color: 0xf97316 })
 
     for (const def of this.mapDef.barrels) {
-      const g = new THREE.Group()
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.24, 16), barrelMat)
-      body.position.y = 0.62
-      body.castShadow = true
-      body.receiveShadow = true
-      g.add(body)
-
-      for (const ry of [0.22, 0.62, 1.02]) {
-        const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.025, 6, 18), rimMat)
-        hoop.rotation.x = Math.PI / 2
-        hoop.position.y = ry
-        g.add(hoop)
+      let g: THREE.Group | null = this.assets.ready ? this.assets.cloneBarrel(1.22) : null
+      if (!g) {
+        g = new THREE.Group()
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.24, 16), barrelMat)
+        body.position.y = 0.62
+        body.castShadow = true
+        body.receiveShadow = true
+        g.add(body)
+        for (const ry of [0.22, 0.62, 1.02]) {
+          const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.43, 0.025, 6, 18), rimMat)
+          hoop.rotation.x = Math.PI / 2
+          hoop.position.y = ry
+          g.add(hoop)
+        }
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.07, 10), capGlowMat)
+        cap.position.set(0.16, 1.26, 0)
+        g.add(cap)
       }
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.07, 10), capGlowMat)
-      cap.position.set(0.16, 1.26, 0)
-      g.add(cap)
 
       g.position.set(def.x, def.y, def.z)
+      g.rotation.y = (def.x * 1.7 + def.z * 0.9) % (Math.PI * 2)
       this.dynamicGroup.add(g)
       this.barrels.push({ id: this.nextId++, mesh: g, x: def.x, y: def.y, z: def.z, r: 0.48, h: 1.32, alive: true })
     }
@@ -964,9 +1168,12 @@ export class RedlineEngine {
     const sx = pick[0] + (Math.random() - 0.5) * 2.2
     const sz = pick[2] + (Math.random() - 0.5) * 2.2
 
-    const rig = buildEnemyRig(kind, this.mats)
-    rig.group.position.set(sx, 0, sz)
-    this.dynamicGroup.add(rig.group)
+    // 优先使用 Mixamo 高精骨骼蒙皮士兵（带 Run/Walk/Idle 动作捕捉 + 右手真枪挂载！）
+    const soldier = this.assets.ready ? this.assets.createSoldierInstance(kind) : null
+    const fallback = soldier ? null : buildEnemyRig(kind, this.mats)
+    const group = soldier ? soldier.group : fallback!.group
+    group.position.set(sx, 0, sz)
+    this.dynamicGroup.add(group)
 
     const laserGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)])
     const laserMat = new THREE.LineBasicMaterial({ color: 0xff2a3c, transparent: true, opacity: 0.85 })
@@ -979,13 +1186,14 @@ export class RedlineEngine {
     this.enemies.push({
       id: this.nextId++,
       kind,
-      group: rig.group,
-      legL: rig.legL,
-      legR: rig.legR,
-      headMesh: rig.headMesh,
-      visorMesh: rig.visorMesh,
-      haloRing: rig.haloRing,
-      flashMats: rig.flashMats,
+      group,
+      legL: fallback ? fallback.legL : null,
+      legR: fallback ? fallback.legR : null,
+      mixer: soldier ? soldier.mixer : null,
+      actions: soldier ? soldier.actions : null,
+      activeClip: soldier ? soldier.activeClip : "walk",
+      haloRing: soldier ? soldier.haloRing : fallback!.haloRing,
+      flashMats: soldier ? soldier.flashMats : fallback!.flashMats,
       laserLine,
       x: sx,
       y: 0,
@@ -1006,16 +1214,28 @@ export class RedlineEngine {
 
   private spawnPickup(x: number, z: number): void {
     const g = new THREE.Group()
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.42, 0.42),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.25 }),
-    )
-    const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.46), new THREE.MeshBasicMaterial({ color: 0x10b981 }))
-    const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.28, 0.46), new THREE.MeshBasicMaterial({ color: 0x10b981 }))
-    g.add(box, crossH, crossV)
-    g.position.set(x, 0.45, z)
+    const ammoBox = this.assets.ready ? this.assets.cloneAmmoBox() : null
+    if (ammoBox) {
+      g.add(ammoBox)
+      const beacon = new THREE.Mesh(
+        new THREE.TorusGeometry(0.42, 0.025, 6, 20),
+        new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.72 }),
+      )
+      beacon.rotation.x = Math.PI / 2
+      beacon.position.y = 0.05
+      g.add(beacon)
+    } else {
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.42, 0.42),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.25 }),
+      )
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.09, 0.46), new THREE.MeshBasicMaterial({ color: 0x10b981 }))
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.28, 0.46), new THREE.MeshBasicMaterial({ color: 0x10b981 }))
+      g.add(box, crossH, crossV)
+    }
+    g.position.set(x, 0.28, z)
     this.dynamicGroup.add(g)
-    this.pickups.push({ mesh: g, x, y: 0.45, z, life: 18, bobPhase: Math.random() * 6 })
+    this.pickups.push({ mesh: g, x, y: 0.28, z, life: 18, bobPhase: Math.random() * 6 })
   }
 
   private beginWave(w: number): void {
@@ -1066,6 +1286,10 @@ export class RedlineEngine {
       this.vaultReactorRing.rotation.z += dt * 0.72
       this.vaultReactorRing.position.y = 4.8 + Math.sin(this.time * 2.1) * 0.22
     }
+    if (this.dustPoints) {
+      this.dustPoints.rotation.y += dt * 0.014
+      this.dustPoints.position.y = Math.sin(this.time * 0.35) * 0.25
+    }
 
     if (this.phase === "title" || this.phase === "victory" || this.phase === "gameover") {
       const r = this.mapDef.halfW * 0.62
@@ -1081,7 +1305,8 @@ export class RedlineEngine {
       return
     }
 
-    this.weaponPivot.visible = true
+    // AWP 开镜进入光学黑圈狙击镜时隐藏枪身避免挡镜
+    this.weaponPivot.visible = !(this.weapon === "railgun" && this.ads)
     if (this.phase === "paused" || this.phase === "perk") {
       this.updateHudOverlayOnly()
       return
@@ -1297,17 +1522,17 @@ export class RedlineEngine {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt)
     this.weaponKickZ += (0 - this.weaponKickZ) * Math.min(1, 15 * dt)
     this.weaponKickRot += (0 - this.weaponKickRot) * Math.min(1, 13 * dt)
+    this.weaponSwayX += (0 - this.weaponSwayX) * Math.min(1, 10 * dt)
+    this.weaponSwayY += (0 - this.weaponSwayY) * Math.min(1, 10 * dt)
     this.swapAnim = Math.max(0, this.swapAnim - dt * 4.5)
 
-    // 步枪枪机拉柄高速往复回膛动画
+    // 兜底模型可动部件动画
     if (this.boltAnim > 0) {
       this.boltAnim = Math.max(0, this.boltAnim - dt * 11.5)
       if (this.rifleBoltMesh) {
         this.rifleBoltMesh.position.z = -0.12 + Math.sin(this.boltAnim * Math.PI) * 0.085
       }
     }
-
-    // 霰弹泵动护木 + 左手整体滑拉回位动画
     if (this.pumpAnim > 0) {
       this.pumpAnim = Math.max(0, this.pumpAnim - dt * 3.6)
       if (this.shotgunPumpGroup) {
@@ -1315,28 +1540,13 @@ export class RedlineEngine {
       }
     }
 
-    // 步枪机匣 LED 随余弹变色（绿 → 橙 → 红）
-    if (this.rifleAmmoLedMat) {
-      const ratio = this.ammoMap.rifle / Math.max(1, this.getMagSize("rifle"))
-      this.rifleAmmoLedMat.color.setHex(ratio <= 0.25 ? 0xef4444 : ratio <= 0.5 ? 0xf59e0b : 0x34d399)
-    }
-
-    // 磁轨炮中央脉冲电离芯随充能就绪度呼吸发光
-    if (this.railCoreMat) {
-      const ready = this.weapon === "railgun" ? clamp(1 - this.fireCooldown / WEAPON_SPECS.railgun.fireInterval, 0, 1) : 1
-      const pulse = 0.72 + Math.sin(this.time * 9) * 0.28
-      this.railCoreMat.color.setRGB(
-        0.15 + 0.55 * ready * pulse,
-        0.55 + 0.42 * ready,
-        0.85 + 0.15 * ready,
-      )
-    }
-
     if (this.muzzleFlashTime > 0) {
       this.muzzleFlashTime = Math.max(0, this.muzzleFlashTime - dt)
-      this.muzzleLight.intensity = this.muzzleFlashTime > 0 ? 3.8 : 0
+      this.muzzleLight.intensity = this.muzzleFlashTime > 0 ? 4.4 : 0
       this.muzzleFlashMesh.visible = this.muzzleFlashTime > 0
-      this.muzzleFlashMesh.rotation.z += dt * 35
+      const fScale = 0.72 + Math.random() * 0.55
+      this.muzzleFlashMesh.scale.setScalar(this.weapon === "shotgun" ? fScale * 1.45 : fScale)
+      this.muzzleFlashMesh.rotation.z = Math.random() * Math.PI * 2
     }
 
     if (this.reloading) {
@@ -1353,27 +1563,31 @@ export class RedlineEngine {
       this.tryFire()
     }
 
-    // 腰射微内倾展示左侧 CNC 倒角/备弹架/紫铜线圈，开镜自动精准对正各武器瞄具中心！
-    const adsY = this.weapon === "rifle" ? -0.106 : this.weapon === "shotgun" ? -0.08 : -0.106
-    const adsZ = this.weapon === "railgun" ? -0.25 : -0.31
-    const targetX = this.ads ? 0 : 0.225
-    const targetY = this.ads ? adsY : -0.185
-    const targetZ = this.ads ? adsZ : -0.39
-    const targetRotY = this.ads ? 0 : 0.065
-    const bobX = Math.cos(this.walkBob * 0.5) * (this.ads ? 0.0018 : 0.01)
-    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (this.ads ? 0.0018 : 0.009)
-    const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDur) * Math.PI) * 0.16 : 0
-    const swapDip = this.swapAnim * 0.22
+    const rig = this.weaponRigs[this.weapon]
+    const hip = rig ? rig.hipPos : ([0.225, -0.185, -0.39] as [number, number, number])
+    const adsPos = rig ? rig.adsPos : ([0, -0.106, -0.31] as [number, number, number])
+    const targetX = this.ads ? adsPos[0] : hip[0]
+    const targetY = this.ads ? adsPos[1] : hip[1]
+    const targetZ = this.ads ? adsPos[2] : hip[2]
+    const targetRotY = this.ads ? 0 : (rig ? rig.hipRotY : 0.065)
 
-    this.weaponPivot.position.x += (targetX + bobX - this.weaponPivot.position.x) * Math.min(1, 16 * dt)
-    this.weaponPivot.position.y += (targetY - bobY - reloadDip - swapDip - this.weaponPivot.position.y) * Math.min(1, 16 * dt)
+    // 呼吸微晃 + 步行摇摆 + 甩枪惯性（现代 AAA FPS 手感关键！）
+    const breathY = Math.sin(this.time * 1.8) * (this.ads ? 0.0008 : 0.0032)
+    const bobX = Math.cos(this.walkBob * 0.5) * (this.ads ? 0.0016 : 0.01)
+    const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (this.ads ? 0.0016 : 0.009)
+    const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDur) * Math.PI) * 0.18 : 0
+    const swapDip = this.swapAnim * 0.24
+    const swayMul = this.ads ? 0.22 : 1.0
+
+    this.weaponPivot.position.x += (targetX + bobX + this.weaponSwayX * swayMul - this.weaponPivot.position.x) * Math.min(1, 16 * dt)
+    this.weaponPivot.position.y += (targetY + breathY - bobY + this.weaponSwayY * swayMul - reloadDip - swapDip - this.weaponPivot.position.y) * Math.min(1, 16 * dt)
     this.weaponPivot.position.z = targetZ + this.weaponKickZ
-    this.weaponPivot.rotation.x = this.weaponKickRot - reloadDip * 1.4
-    this.weaponPivot.rotation.y += (targetRotY - this.weaponPivot.rotation.y) * Math.min(1, 15 * dt)
-    this.weaponPivot.rotation.z = this.reloading ? 0.35 : 0
+    this.weaponPivot.rotation.x = this.weaponKickRot - reloadDip * 1.35 + this.weaponSwayY * 1.4
+    this.weaponPivot.rotation.y += (targetRotY - this.weaponSwayX * 1.8 - this.weaponPivot.rotation.y) * Math.min(1, 15 * dt)
+    this.weaponPivot.rotation.z = (this.reloading ? 0.42 : 0) - this.weaponSwayX * 1.2
 
-    const flashY = this.weapon === "shotgun" ? 0.042 : 0.026
-    const flashZ = this.weapon === "railgun" ? -0.92 : this.weapon === "shotgun" ? -0.79 : -0.85
+    const flashY = rig ? rig.muzzleY : (this.weapon === "shotgun" ? 0.042 : 0.026)
+    const flashZ = rig ? rig.muzzleZ : (this.weapon === "railgun" ? -0.92 : -0.82)
     this.muzzleFlashMesh.position.set(0, flashY, flashZ)
   }
 
@@ -1445,7 +1659,9 @@ export class RedlineEngine {
     let anyHead = false
 
     const origin = this.scratchRayOrig.copy(this.camera.position)
-    const muzzleWorld = new THREE.Vector3(this.ads ? 0 : 0.2, -0.14, -0.9).applyMatrix4(this.camera.matrixWorld)
+    const muzzleWorld = new THREE.Vector3(this.ads ? 0 : 0.2, -0.14, -0.95).applyMatrix4(this.camera.matrixWorld)
+    // 真实枪口硝烟升腾
+    this.spawnSmokePuff(muzzleWorld, 0.34, 0.55)
 
     for (let p = 0; p < spec.pellets; p++) {
       const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion)
@@ -1456,7 +1672,8 @@ export class RedlineEngine {
         dir.normalize()
       }
 
-      const wallDist = this.raycastWorld(origin, dir, spec.range)
+      const worldHit = this.raycastWorldWithNormal(origin, dir, spec.range)
+      const wallDist = worldHit.dist
       const barrelHit = this.raycastBarrels(origin, dir, wallDist)
       const enemyCapDist = barrelHit ? barrelHit.dist : wallDist
       const hits = this.raycastEnemies(origin, dir, enemyCapDist, spec.pierce)
@@ -1467,13 +1684,15 @@ export class RedlineEngine {
       }
 
       const endPoint = origin.clone().addScaledVector(dir, endDist)
-      this.spawnTracer(muzzleWorld, endPoint, spec.tracerColor, this.weapon === "railgun" ? 0.042 : 0.014, this.weapon === "railgun" ? 0.24 : 0.09)
+      this.spawnTracer(muzzleWorld, endPoint, spec.tracerColor, this.weapon === "railgun" ? 0.024 : 0.011, this.weapon === "railgun" ? 0.22 : 0.08)
 
       if (hits.length === 0 && barrelHit) {
         anyHit = true
         this.detonateBarrel(barrelHit.barrel, 0)
       } else if (hits.length === 0 && wallDist < spec.range) {
         this.spawnImpactSparks(endPoint, 0xfef08a, 3)
+        this.spawnBulletHole(endPoint, worldHit.normal)
+        this.spawnSmokePuff(endPoint, 0.28, 0.45)
       }
 
       for (const h of hits) {
@@ -1561,29 +1780,53 @@ export class RedlineEngine {
   }
 
   private raycastWorld(orig: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number {
+    return this.raycastWorldWithNormal(orig, dir, maxDist).dist
+  }
+
+  private raycastWorldWithNormal(orig: THREE.Vector3, dir: THREE.Vector3, maxDist: number): { dist: number; normal: THREE.Vector3 } {
     let best = maxDist
+    const normal = new THREE.Vector3(0, 1, 0)
+
     if (dir.y < -0.0001) {
       const t = -orig.y / dir.y
-      if (t > 0 && t < best) best = t
+      if (t > 0 && t < best) { best = t; normal.set(0, 1, 0) }
     }
     const m = this.mapDef
     if (Math.abs(dir.x) > 0.0001) {
       const tx1 = (-m.halfW - orig.x) / dir.x
       const tx2 = (m.halfW - orig.x) / dir.x
-      if (tx1 > 0 && tx1 < best) best = tx1
-      if (tx2 > 0 && tx2 < best) best = tx2
+      if (tx1 > 0 && tx1 < best) { best = tx1; normal.set(1, 0, 0) }
+      if (tx2 > 0 && tx2 < best) { best = tx2; normal.set(-1, 0, 0) }
     }
     if (Math.abs(dir.z) > 0.0001) {
       const tz1 = (-m.halfD - orig.z) / dir.z
       const tz2 = (m.halfD - orig.z) / dir.z
-      if (tz1 > 0 && tz1 < best) best = tz1
-      if (tz2 > 0 && tz2 < best) best = tz2
+      if (tz1 > 0 && tz1 < best) { best = tz1; normal.set(0, 0, 1) }
+      if (tz2 > 0 && tz2 < best) { best = tz2; normal.set(0, 0, -1) }
     }
     for (const b of m.blocks) {
-      const t = this.rayVsAABB(orig, dir, b.x - b.w / 2, b.y, b.z - b.d / 2, b.x + b.w / 2, b.y + b.h, b.z + b.d / 2)
-      if (t !== null && t > 0 && t < best) best = t
+      const minX = b.x - b.w / 2
+      const maxX = b.x + b.w / 2
+      const minY = b.y
+      const maxY = b.y + b.h
+      const minZ = b.z - b.d / 2
+      const maxZ = b.z + b.d / 2
+      const t = this.rayVsAABB(orig, dir, minX, minY, minZ, maxX, maxY, maxZ)
+      if (t !== null && t > 0 && t < best) {
+        best = t
+        const hx = orig.x + dir.x * t
+        const hy = orig.y + dir.y * t
+        const hz = orig.z + dir.z * t
+        const eps = 0.04
+        if (Math.abs(hx - minX) < eps) normal.set(-1, 0, 0)
+        else if (Math.abs(hx - maxX) < eps) normal.set(1, 0, 0)
+        else if (Math.abs(hy - maxY) < eps) normal.set(0, 1, 0)
+        else if (Math.abs(hy - minY) < eps) normal.set(0, -1, 0)
+        else if (Math.abs(hz - minZ) < eps) normal.set(0, 0, -1)
+        else normal.set(0, 0, 1)
+      }
     }
-    return best
+    return { dist: best, normal }
   }
 
   private rayVsAABB(
@@ -1768,6 +2011,7 @@ export class RedlineEngine {
         moveZ += dirX * e.strafeDir * 0.65
       }
       const ml = Math.hypot(moveX, moveZ)
+      let moved = false
       if (ml > 0.01) {
         const spd = spec.speed
         const nx = clamp(e.x + (moveX / ml) * spd * dt, -m.halfW + 1, m.halfW - 1)
@@ -1775,13 +2019,34 @@ export class RedlineEngine {
         if (!this.pointInsideSolidBlock(nx, nz, spec.bodyRadius)) {
           e.x = nx
           e.z = nz
+          moved = true
         } else {
           e.strafeDir = -e.strafeDir
         }
         e.walkPhase += dt * spd * 1.7
-        e.legL.rotation.x = Math.sin(e.walkPhase) * 0.52
-        e.legR.rotation.x = -Math.sin(e.walkPhase) * 0.52
+        if (e.legL && e.legR) {
+          e.legL.rotation.x = Math.sin(e.walkPhase) * 0.52
+          e.legR.rotation.x = -Math.sin(e.walkPhase) * 0.52
+        }
       }
+
+      // 驱动 Mixamo 骨骼动画平滑切换（Run / Walk / Idle）
+      if (e.mixer && e.actions) {
+        const desired: "idle" | "walk" | "run" = !moved
+          ? "idle"
+          : (e.kind === "rusher" || dist > spec.preferredRange + 4) ? "run" : "walk"
+        if (desired !== e.activeClip) {
+          const prevAct = e.actions[e.activeClip]
+          const nextAct = e.actions[desired] ?? e.actions.walk ?? e.actions.idle
+          if (nextAct && nextAct !== prevAct) {
+            nextAct.reset().fadeIn(0.18).play()
+            prevAct?.fadeOut(0.18)
+            e.activeClip = desired
+          }
+        }
+        e.mixer.update(dt * (e.kind === "rusher" ? 1.25 : 1.0))
+      }
+
       e.group.position.set(e.x, e.y, e.z)
       if (e.haloRing) {
         e.haloRing.rotation.z += dt * 1.45
@@ -1970,6 +2235,42 @@ export class RedlineEngine {
 
   // ==================== 视觉特效与粒子 ====================
 
+  private spawnBulletHole(pos: THREE.Vector3, normal: THREE.Vector3): void {
+    const hole = new THREE.Mesh(this.bulletHoleGeo, this.bulletHoleMat)
+    hole.position.copy(pos).addScaledVector(normal, 0.014)
+    hole.lookAt(pos.clone().add(normal))
+    hole.rotateZ(Math.random() * Math.PI * 2)
+    this.dynamicGroup.add(hole)
+    this.bulletHoles.push(hole)
+    if (this.bulletHoles.length > 48) {
+      const oldest = this.bulletHoles.shift()!
+      this.dynamicGroup.remove(oldest)
+    }
+  }
+
+  private spawnSmokePuff(pos: THREE.Vector3, scale: number, life: number): void {
+    if (this.smokePuffs.length > 36) return
+    const mat = new THREE.SpriteMaterial({
+      map: this.assets.smokeTex,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    })
+    const sp = new THREE.Sprite(mat)
+    sp.position.copy(pos)
+    sp.scale.setScalar(scale)
+    this.dynamicGroup.add(sp)
+    this.smokePuffs.push({
+      sprite: sp,
+      vx: (Math.random() - 0.5) * 0.5,
+      vy: 0.55 + Math.random() * 0.45,
+      vz: (Math.random() - 0.5) * 0.5,
+      life,
+      maxLife: life,
+      baseScale: scale,
+    })
+  }
+
   private spawnTracer(from: THREE.Vector3, to: THREE.Vector3, hexStr: string, radius: number, life: number): void {
     const dist = from.distanceTo(to)
     if (dist < 0.2) return
@@ -2127,6 +2428,22 @@ export class RedlineEngine {
       }
     }
 
+    for (let i = this.smokePuffs.length - 1; i >= 0; i--) {
+      const sm = this.smokePuffs[i]
+      sm.life -= dt
+      const t = 1 - Math.max(0, sm.life / sm.maxLife)
+      sm.sprite.position.x += sm.vx * dt
+      sm.sprite.position.y += sm.vy * dt
+      sm.sprite.position.z += sm.vz * dt
+      sm.sprite.scale.setScalar(sm.baseScale * (1 + t * 2.2))
+      sm.sprite.material.opacity = Math.max(0, (1 - t) * 0.42)
+      if (sm.life <= 0) {
+        this.dynamicGroup.remove(sm.sprite)
+        sm.sprite.material.dispose()
+        this.smokePuffs.splice(i, 1)
+      }
+    }
+
     for (let i = this.damageArcs.length - 1; i >= 0; i--) {
       this.damageArcs[i].life -= dt
       if (this.damageArcs[i].life <= 0) this.damageArcs.splice(i, 1)
@@ -2142,7 +2459,11 @@ export class RedlineEngine {
   }
 
   private render(): void {
-    this.renderer.render(this.scene, this.camera)
+    if (this.composer) {
+      this.composer.render()
+    } else {
+      this.renderer.render(this.scene, this.camera)
+    }
   }
 
   private updateHudOverlayOnly(): void {
@@ -2206,6 +2527,8 @@ export class RedlineEngine {
     this.enemyBullets = []
     this.tracers = []
     this.shards = []
+    this.smokePuffs = []
+    this.bulletHoles = []
   }
 
   private clearGroup(g: THREE.Group): void {
@@ -2275,6 +2598,8 @@ export class RedlineEngine {
       savedBestKills: this.savedBestKills,
       savedClearedMaps: [...this.savedClearedMaps],
       isNewBest: this.isNewBest,
+      assetsReady: this.assetsReady,
+      assetsProgress: this.assetsProgress,
     })
   }
 
@@ -2314,6 +2639,8 @@ export class RedlineEngine {
       const sens = 0.0022 * this.sensitivity * (this.ads ? 0.52 : 1)
       this.yaw -= e.movementX * sens
       this.pitch = clamp(this.pitch - e.movementY * sens, -1.35, 1.35)
+      this.weaponSwayX = clamp(this.weaponSwayX - e.movementX * 0.00028, -0.028, 0.028)
+      this.weaponSwayY = clamp(this.weaponSwayY + e.movementY * 0.00028, -0.022, 0.022)
     } else if (this.dragLookActive) {
       const dx = e.clientX - this.lastDragX
       const dy = e.clientY - this.lastDragY

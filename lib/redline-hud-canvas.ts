@@ -141,31 +141,63 @@ export class RedlineHudCanvas {
       ctx.fillRect(bx, by, Math.max(2, bw * eb.ratio), bh)
     }
 
-    // 4) 磁轨狙击开镜精简战术镜圈
+    // 4) AWP 战术狙击镜真实光学黑圈 + 密位分化线 + 微红中心光点
     if (f.ads && f.weapon === "railgun") {
-      const r = Math.min(w, h) * 0.34
+      const r = Math.min(w, h) * 0.42
       ctx.save()
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.44)"
-      ctx.lineWidth = 1.5
+      // 镜筒外缘全暗遮罩（even-odd 抠出中间圆形目镜）
+      ctx.fillStyle = "rgba(4, 6, 10, 0.94)"
+      ctx.beginPath()
+      ctx.rect(0, 0, w, h)
+      ctx.arc(cx, cy, r, 0, Math.PI * 2, true)
+      ctx.fill("evenodd")
+
+      // 目镜边缘柔和暗角与金属内框反光
+      const innerVig = ctx.createRadialGradient(cx, cy, r * 0.72, cx, cy, r)
+      innerVig.addColorStop(0, "rgba(0,0,0,0)")
+      innerVig.addColorStop(0.88, "rgba(0,0,0,0.38)")
+      innerVig.addColorStop(1, "rgba(0,0,0,0.92)")
+      ctx.fillStyle = innerVig
+      ctx.beginPath()
+      ctx.arc(cx, cy, r, 0, Math.PI * 2)
+      ctx.fill()
+
+      ctx.strokeStyle = "rgba(186, 200, 220, 0.25)"
+      ctx.lineWidth = 2
       ctx.beginPath()
       ctx.arc(cx, cy, r, 0, Math.PI * 2)
       ctx.stroke()
 
-      ctx.strokeStyle = "rgba(125, 211, 252, 0.36)"
-      ctx.lineWidth = 1
+      // 细密黑色密位分化线（外粗内细，还原真实军用狙击镜！）
+      ctx.strokeStyle = "rgba(8, 10, 14, 0.92)"
+      ctx.lineWidth = 2.8
       ctx.beginPath()
-      ctx.moveTo(cx - r, cy); ctx.lineTo(cx - 12, cy)
-      ctx.moveTo(cx + 12, cy); ctx.lineTo(cx + r, cy)
-      ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy - 12)
-      ctx.moveTo(cx, cy + 12); ctx.lineTo(cx, cy + r)
+      ctx.moveTo(cx - r, cy); ctx.lineTo(cx - r * 0.45, cy)
+      ctx.moveTo(cx + r * 0.45, cy); ctx.lineTo(cx + r, cy)
+      ctx.moveTo(cx, cy + r * 0.45); ctx.lineTo(cx, cy + r)
       ctx.stroke()
 
-      for (const off of [-60, -30, 30, 60]) {
+      ctx.lineWidth = 1.15
+      ctx.beginPath()
+      ctx.moveTo(cx - r * 0.45, cy); ctx.lineTo(cx + r * 0.45, cy)
+      ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r * 0.45)
+      ctx.stroke()
+
+      // 密位刻度短横线
+      for (const frac of [-0.32, -0.22, -0.12, 0.12, 0.22, 0.32]) {
+        const off = r * frac
+        const tick = Math.abs(frac) === 0.22 ? 7 : 4.5
         ctx.beginPath()
-        ctx.moveTo(cx + off, cy - 4); ctx.lineTo(cx + off, cy + 4)
-        ctx.moveTo(cx - 4, cy + off); ctx.lineTo(cx + 4, cy + off)
+        ctx.moveTo(cx + off, cy - tick); ctx.lineTo(cx + off, cy + tick)
+        ctx.moveTo(cx - tick, cy + off); ctx.lineTo(cx + tick, cy + off)
         ctx.stroke()
       }
+
+      // 中心微发光红点
+      ctx.fillStyle = "#ef4444"
+      ctx.beginPath()
+      ctx.arc(cx, cy, 2.4, 0, Math.PI * 2)
+      ctx.fill()
       ctx.restore()
     }
 
@@ -203,46 +235,48 @@ export class RedlineHudCanvas {
       ctx.restore()
     }
 
-    // 7) 动态准星
+    // 7) 动态准星（AWP 开镜时由密位光学镜替代，避免双重准星重叠）
     const gap = Math.max(4, Math.min(44, f.spreadPx))
     ctx.save()
-    if (f.weapon === "shotgun") {
-      const sr = Math.max(16, gap * 1.15)
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.72)"
-      ctx.lineWidth = 3.5
-      ctx.beginPath()
-      ctx.arc(cx, cy, sr, 0, Math.PI * 2)
-      ctx.stroke()
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.94)"
-      ctx.lineWidth = 1.6
-      ctx.beginPath()
-      ctx.arc(cx, cy, sr, 0, Math.PI * 2)
-      ctx.stroke()
-    } else {
-      const len = f.ads ? 7 : 10
-      const segs: Array<[number, number, number, number]> = [
-        [cx - gap - len, cy, cx - gap, cy],
-        [cx + gap, cy, cx + gap + len, cy],
-        [cx, cy - gap - len, cx, cy - gap],
-        [cx, cy + gap, cx, cy + gap + len],
-      ]
-      ctx.lineCap = "round"
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.72)"
-      ctx.lineWidth = 3.6
-      for (const [x1, y1, x2, y2] of segs) {
-        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
+    if (!(f.ads && f.weapon === "railgun")) {
+      if (f.weapon === "shotgun") {
+        const sr = Math.max(16, gap * 1.15)
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.72)"
+        ctx.lineWidth = 3.5
+        ctx.beginPath()
+        ctx.arc(cx, cy, sr, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.94)"
+        ctx.lineWidth = 1.6
+        ctx.beginPath()
+        ctx.arc(cx, cy, sr, 0, Math.PI * 2)
+        ctx.stroke()
+      } else {
+        const len = f.ads ? 7 : 10
+        const segs: Array<[number, number, number, number]> = [
+          [cx - gap - len, cy, cx - gap, cy],
+          [cx + gap, cy, cx + gap + len, cy],
+          [cx, cy - gap - len, cx, cy - gap],
+          [cx, cy + gap, cx, cy + gap + len],
+        ]
+        ctx.lineCap = "round"
+        ctx.strokeStyle = "rgba(15, 23, 42, 0.72)"
+        ctx.lineWidth = 3.6
+        for (const [x1, y1, x2, y2] of segs) {
+          ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
+        }
+        ctx.strokeStyle = f.focusActive ? "#fde047" : "#ffffff"
+        ctx.lineWidth = 1.7
+        for (const [x1, y1, x2, y2] of segs) {
+          ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
+        }
       }
-      ctx.strokeStyle = f.focusActive ? "#fde047" : "#ffffff"
-      ctx.lineWidth = 1.7
-      for (const [x1, y1, x2, y2] of segs) {
-        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke()
-      }
-    }
 
-    ctx.fillStyle = f.ads ? "#ef4444" : "#ffffff"
-    ctx.beginPath()
-    ctx.arc(cx, cy, f.ads ? 2.2 : 1.7, 0, Math.PI * 2)
-    ctx.fill()
+      ctx.fillStyle = f.ads ? "#ef4444" : "#ffffff"
+      ctx.beginPath()
+      ctx.arc(cx, cy, f.ads ? 2.2 : 1.7, 0, Math.PI * 2)
+      ctx.fill()
+    }
 
     if (f.reloading) {
       ctx.strokeStyle = "rgba(15, 23, 42, 0.55)"

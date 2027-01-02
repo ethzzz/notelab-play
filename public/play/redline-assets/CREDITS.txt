@@ -1,0 +1,13 @@
+Redline Breach 3D Assets & Credits
+==================================
+1. Weapons (Sketchfab Creative Commons via open-source WebGL repos):
+   - "Ak-47" by _Alexandr (https://sketchfab.com/a_l_e_x_a_n_d_e_r) — CC-BY-4.0
+   - "Leone 12 Gauge Super" by AlphaGarg (https://sketchfab.com/alphagarg) — CC-BY-NC-SA-4.0
+   - "AWP" by forestie (https://sketchfab.com/forestie) — CC-BY-4.0
+2. Character:
+   - "Soldier.glb" — Mixamo / Three.js official examples (MIT/free for personal & web projects)
+3. Photoscanned HDRIs, PBR Textures & 3D Props:
+   - Poly Haven (https://polyhaven.com) — CC0 1.0 Universal Public Domain:
+     HDRIs: empty_warehouse_01, belfast_sunset_puresky, concrete_tunnel_02
+     Textures: concrete_floor_worn_001, concrete_panels, corrugated_iron_02
+     3D Props: concrete_road_barrier_02, Barrel_01, old_military_crate, ammo_box

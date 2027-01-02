@@ -30,7 +30,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   rifle: {
     id: "rifle",
     slot: 1,
-    name: "MK-4 脉冲步枪",
+    name: "AK-47 战术突击步枪",
     short: "步枪",
     damage: 24,
     headMult: 2.1,
@@ -50,7 +50,7 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   shotgun: {
     id: "shotgun",
     slot: 2,
-    name: "BREACH-12 破门霰弹",
+    name: "M3-12 破门战斗霰弹",
     short: "霰弹",
     damage: 16,
     headMult: 1.85,
@@ -70,8 +70,8 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   railgun: {
     id: "railgun",
     slot: 3,
-    name: "RAIL-7 磁轨狙击",
-    short: "磁轨",
+    name: "AWP 穿甲战术狙击",
+    short: "狙击",
     damage: 88,
     headMult: 2.5,
     pellets: 1,
@@ -80,12 +80,12 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
     reloadTime: 1.8,
     hipSpread: 0.022,
     adsSpread: 0.0005,
-    adsFov: 34,
+    adsFov: 28,
     recoilKick: 0.068,
     auto: false,
     pierce: true,
     range: 160,
-    tracerColor: "#7dd3fc",
+    tracerColor: "#fef08a",
   },
 }
 
@@ -384,6 +384,8 @@ export interface FpsHudSnapshot {
   savedBestKills: number
   savedClearedMaps: MapId[]
   isNewBest: boolean
+  assetsReady: boolean
+  assetsProgress: number
 }
 
 export interface RedlineSave {

@@ -75,6 +75,8 @@ const INIT_HUD: FpsHudSnapshot = {
   savedBestKills: 0,
   savedClearedMaps: [],
   isNewBest: false,
+  assetsReady: false,
+  assetsProgress: 0,
 }
 
 export default function RedlinePage() {
@@ -442,7 +444,7 @@ export default function RedlinePage() {
               赤线突击
             </h1>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              日光清水混凝土立体竞技场单机 FPS：拉丝枪钢 3D 武器与物理抛壳、二层制高点弹射跳板、爆破油桶连锁清场、360° 战术雷达与真爆头连杀播报。
+              高模写实单机 3D 战术 FPS：AK-47 / M3-12 霰弹 / AWP 狙击高精 PBR 模型、动作捕捉骨骼士兵、实拍 HDRI 光照与照片扫描混凝土战场、弹孔硝烟、爆破油桶与 360° 战术雷达。
             </p>
 
             {/* 3 张地图选择 */}
@@ -495,9 +497,14 @@ export default function RedlinePage() {
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
-              <button type="button" onClick={() => handleStart(hud.mapId)} className="rl-red-btn flex-1">
+              <button
+                type="button"
+                disabled={!hud.assetsReady}
+                onClick={() => handleStart(hud.mapId)}
+                className="rl-red-btn flex-1 disabled:cursor-wait disabled:opacity-75"
+              >
                 <Target size={16} />
-                部署进入战区
+                {hud.assetsReady ? "部署进入战区" : `加载高清 3D 模型与贴图 ${Math.round(hud.assetsProgress * 100)}%…`}
               </button>
               <Link href="/games" className="rl-ghost-btn">
                 <ArrowLeft size={14} />
