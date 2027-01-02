@@ -367,7 +367,7 @@ export class RedlineEngine {
     })
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.04
+    this.renderer.toneMappingExposure = 0.94
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -383,17 +383,15 @@ export class RedlineEngine {
     this.scene.environment = envTex
     pmrem.dispose()
 
-    // 创建高精度 PBR 材质系统（含切线空间 NormalMap 与 RoughnessMap）
+    // 创建高精度 PBR 材质系统（含低噪缎面枪钢与切线空间建筑法线）
     this.mats = createRedlineMaterials()
 
-    // 第一人称武器专属三点微棚灯（极短射程 2.3m，仅照亮手持枪械与碳纤手套，不污染场景光影）
-    const vmKey = new THREE.PointLight(0xfff4e6, 2.2, 2.3, 1.5)
-    vmKey.position.set(0.45, 0.42, -0.15)
-    const vmRim = new THREE.PointLight(0xb8dcff, 1.75, 2.1, 1.5)
-    vmRim.position.set(-0.44, 0.24, -0.18)
-    const vmBounce = new THREE.PointLight(0xdbeafe, 0.65, 1.8, 1.5)
-    vmBounce.position.set(0.14, -0.45, -0.45)
-    this.camera.add(vmKey, vmRim, vmBounce)
+    // 精致两向冷暖轮廓微棚灯（高对比勾勒枪械金属倒角边缘，不过曝洗白深钛枪身！）
+    const vmRim = new THREE.PointLight(0xdbeafe, 0.92, 2.2, 2)
+    vmRim.position.set(-0.46, 0.34, -0.22)
+    const vmKey = new THREE.PointLight(0xfff1dc, 0.72, 2.2, 2)
+    vmKey.position.set(0.42, 0.38, -0.14)
+    this.camera.add(vmRim, vmKey)
 
     this.camera.add(this.weaponPivot)
     const rifleRig = buildViewmodelRifle(this.mats)
@@ -862,6 +860,15 @@ export class RedlineEngine {
         const lip = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.12, 0.16, b.d + 0.12), this.mats.darkSteelTrim)
         lip.position.set(b.x, b.y + b.h - 0.06, b.z)
         this.arenaGroup.add(lip)
+      } else if (b.material === "white" && b.h <= 1.6) {
+        // 前场低矮防弹掩体顶部压钢盖板与底部基座钢条（打破纯白塑料块感）
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.08, 0.11, b.d + 0.08), this.mats.darkSteelTrim)
+        cap.position.set(b.x, b.y + b.h - 0.04, b.z)
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.1, 0.16, b.d + 0.1), this.mats.darkSteelTrim)
+        foot.position.set(b.x, b.y + 0.08, b.z)
+        const redBand = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.04, 0.08, b.d + 0.04), trimMat)
+        redBand.position.set(b.x, b.y + b.h - 0.16, b.z)
+        this.arenaGroup.add(cap, foot, redBand)
       }
     }
 
@@ -1345,12 +1352,12 @@ export class RedlineEngine {
     }
 
     // 腰射微内倾展示左侧 CNC 倒角/备弹架/紫铜线圈，开镜自动精准对正各武器瞄具中心！
-    const adsY = this.weapon === "rifle" ? -0.112 : this.weapon === "shotgun" ? -0.082 : -0.108
-    const adsZ = this.weapon === "railgun" ? -0.26 : -0.32
-    const targetX = this.ads ? 0 : 0.215
-    const targetY = this.ads ? adsY : -0.195
-    const targetZ = this.ads ? adsZ : -0.41
-    const targetRotY = this.ads ? 0 : 0.055
+    const adsY = this.weapon === "rifle" ? -0.106 : this.weapon === "shotgun" ? -0.08 : -0.106
+    const adsZ = this.weapon === "railgun" ? -0.25 : -0.31
+    const targetX = this.ads ? 0 : 0.225
+    const targetY = this.ads ? adsY : -0.185
+    const targetZ = this.ads ? adsZ : -0.39
+    const targetRotY = this.ads ? 0 : 0.065
     const bobX = Math.cos(this.walkBob * 0.5) * (this.ads ? 0.0018 : 0.01)
     const bobY = Math.abs(Math.sin(this.walkBob * 0.5)) * (this.ads ? 0.0018 : 0.009)
     const reloadDip = this.reloading ? Math.sin((1 - this.reloadTimer / this.reloadDur) * Math.PI) * 0.16 : 0
